@@ -1,0 +1,731 @@
+from fastapi import FastAPI, HTTPException, Query, Body
+from fastapi.middleware.cors import CORSMiddleware
+from typing import Dict, Any, Optional
+from pydantic import BaseModel
+import json
+from pathlib import Path
+import os
+from dotenv import load_dotenv
+from datetime import datetime
+from presentation import routes
+import psycopg2
+from psycopg2.extras import RealDictCursor
+import httpx
+
+from application.helper.logging import setup_logging, log_request, log_response, log_error
+from application.clients.polygon_client import PolygonClient
+from application.clients.twelvedata_client import TwelveDataClient
+from application.clients.correlation import CorrelationAnalyzer
+from application.clients.chatgpt_client import ChatGPTClient, ChatGPTRequest, ChatMessagesRequest
+from application.clients.deepseek_client import DeepSeekClient
+from application.clients.chat_logic_new import generate_chat_reply_new
+from application.clients.whale_tracking import BlockCypherClient
+from application.clients.news_sentiment import NewsSentimentClient
+from application.clients.reddit import RedditAPIClient
+
+logger = setup_logging()
+load_dotenv(dotenv_path='../../.env')
+
+tags_metadata = [
+    {"name": "Chat AI Models", "description": "AI models for chat, sentiment analysis and forecasting."},
+    {"name": "Whale", "description": "Whale tracking and large transaction analytics."},
+    {"name": "News", "description": "News sentiment and analytics for all asset types."},
+    {"name": "Reddit", "description": "Reddit data ingestion and analytics."},
+]
+
+app = FastAPI(title="Safeguard AI Investment Assistant API", version="1.0", openapi_tags=tags_metadata)
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["http://localhost:3000"],
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+polygon_client = PolygonClient()
+twelvedata_client = TwelveDataClient()
+correlation_analyzer = CorrelationAnalyzer()
+chatgpt_client = ChatGPTClient()
+deepseek_client = DeepSeekClient()
+blockcypher_client = BlockCypherClient()
+news_client = NewsSentimentClient()
+reddit_client = RedditAPIClient()
+
+DATABASE_URL = os.getenv("DATABASE_URL")
+USING_MOCK_DATA = os.getenv('USING_MOCK_DATA', 'FALSE').upper() == 'TRUE'
+
+def get_db_conn():
+    if not DATABASE_URL:
+        raise RuntimeError("DATABASE_URL not set")
+    return psycopg2.connect(DATABASE_URL)
+
+@app.get("/")
+async def root():
+    endpoint = "GET /"
+    log_request(logger, endpoint, {})
+    response = {"message": "Stock Correlation API", "version": "1.0", "timestamp": datetime.now().isoformat()}
+    log_response(logger, endpoint, response)
+    return response
+
+@app.post("/api/correlation")
+async def calculate_correlation(request: Dict[str, Any] = Body(...)):
+    """
+    Calculate correlation matrix for given symbols with pre-fetched stock data
+    """
+    endpoint = "POST /api/correlation"
+    params = {
+        "symbols": request.get("symbols", []),
+        "start_date": request.get("start_date"),
+        "end_date": request.get("end_date"),
+        "data_points": sum(len(data) for data in request.get("stock_data", {}).values())
+    }
+    log_request(logger, endpoint, params)
+    
+    try:
+        symbols = request.get("symbols", [])
+        raw_stock_data = request.get("stock_data", {})
+        start_date = request.get("start_date")
+        end_date = request.get("end_date")
+        
+        if not symbols or not raw_stock_data:
+            raise HTTPException(status_code=400, detail="symbols and stock_data are required")
+        
+        formatted_stock_data = {}
+        for symbol, data_points in raw_stock_data.items():
+            formatted_data = []
+            for item in data_points:
+                formatted_data.append({
+                    'date': datetime.fromtimestamp(item['t'] / 1000).strftime('%Y-%m-%d') if 't' in item else item.get('timestamp'),
+                    'open': item.get('o', item.get('open')),
+                    'high': item.get('h', item.get('high')),
+                    'low': item.get('l', item.get('low')),
+                    'close': item.get('c', item.get('close', item.get('price'))),
+                    'volume': item.get('v', item.get('volume')),
+                    'timestamp': item.get('t', item.get('timestamp'))
+                })
+            formatted_stock_data[symbol] = formatted_data
+        
+        # Calculate correlation matrix
+        correlation_result = correlation_analyzer.calculate_correlation_matrix(formatted_stock_data)
+        correlation_result["symbols"] = symbols
+        correlation_result["period"] = f"{start_date} to {end_date}" if start_date and end_date else "N/A"
+        
+        log_response(logger, endpoint, correlation_result, success=True)
+        return correlation_result
+    except HTTPException:
+        raise
+    except Exception as e:
+        log_error(logger, endpoint, e)
+        raise HTTPException(status_code=500, detail=str(e))
+
+@app.get("/api/stock/{symbol}")
+async def get_stock_data(symbol: str, start_date: str, end_date: str):
+    """Get historical data for a single stock"""
+    endpoint = f"GET /api/stock/{symbol}"
+    params = {"symbol": symbol, "start_date": start_date, "end_date": end_date}
+    log_request(logger, endpoint, params)
+    
+    try:
+        data = await polygon_client.get_single_stock_data(symbol, start_date, end_date)
+        response = {"symbol": symbol, "data": data}
+        log_response(logger, endpoint, response)
+        return response
+    except Exception as e:
+        log_error(logger, endpoint, e)
+        raise HTTPException(status_code=500, detail=str(e))
+
+@app.get("/api/historical/ticker")
+async def get_unified_historical_data(
+    ticker: str = Query(..., description="Ticker symbol (e.g., BTCUSD, X:BTCUSD, AAPL, C:EURUSD)"),
+    start_date: str = Query(..., description="Start date (YYYY-MM-DD)"),
+    end_date: str = Query(..., description="End date (YYYY-MM-DD)"),
+    market: str = Query(..., description="Market type: crypto, stocks, forex"),
+    timespan: str = Query("day", description="Time interval (default: day)")
+):
+    """
+    Get unified historical OHLCV data for crypto/stock/forex.
+    Automatically adds market-specific prefixes (X: for crypto, C: for forex) if not present.
+    """
+    endpoint = "GET /api/historical/ticker"
+    log_request(logger, endpoint, {"ticker": ticker, "start_date": start_date, "end_date": end_date, "market": market})
+    
+    try:
+        if market not in ["crypto", "stocks", "forex"]:
+            raise HTTPException(status_code=400, detail="Invalid market type. Must be 'crypto', 'stocks', or 'forex'")
+        
+        result = await polygon_client.get_unified_historical_data(ticker, start_date, end_date, market, timespan)
+        log_response(logger, endpoint, result, success=result.get("success", False))
+        
+        if not result.get("success"):
+            raise HTTPException(status_code=404, detail=result.get("error", "Failed to fetch historical data"))
+        
+        return result
+    
+    except HTTPException:
+        raise
+    except Exception as e:
+        log_error(logger, endpoint, e)
+        raise HTTPException(status_code=500, detail=str(e))
+
+@app.get("/api/mock/scenarios")
+async def get_mock_scenarios():
+    endpoint = "GET /api/mock/scenarios"
+    log_request(logger, endpoint, {})
+    
+    try:
+        if not USING_MOCK_DATA:
+            return {
+                "success": False,
+                "message": "Mock data mode is not enabled. Set USING_MOCK_DATA=TRUE in .env",
+                "scenarios": []
+            }
+        
+        mock_data_dir = Path(__file__).parent.parent / "_lib"
+        index_path = mock_data_dir / "mock_data_index.json"
+        
+        if not index_path.exists():
+            raise HTTPException(status_code=404, detail="Mock data index not found")
+        
+        with open(index_path, 'r', encoding='utf-8') as f:
+            index_data = json.load(f)
+        
+        log_response(logger, endpoint, {"scenarios_count": len(index_data.get("scenarios", []))}, success=True)
+        
+        return {
+            "success": True,
+            "using_mock_data": USING_MOCK_DATA,
+            "info": index_data.get("mock_data_info", ""),
+            "usage": index_data.get("usage", ""),
+            "total_datasets": index_data.get("total_datasets", 0),
+            "scenarios": index_data.get("scenarios", [])
+        }
+    
+    except HTTPException:
+        raise
+    except Exception as e:
+        log_error(logger, endpoint, e)
+        raise HTTPException(status_code=500, detail=str(e))
+
+class TickerNormalizerRequest(BaseModel):
+    text: str
+
+@app.post("/api/deepseek/tickernormalizer", tags=["Chat AI Models"])
+async def normalize_tickers(request: TickerNormalizerRequest):
+    """
+    Extract and normalize stock/crypto tickers from natural language text
+    """
+    endpoint = "POST /api/deepseek/tickernormalizer"
+    params = {"text": request.text[:100] + "..." if len(request.text) > 100 else request.text}
+    log_request(logger, endpoint, params)
+    
+    try:
+        result = await deepseek_client.normalize_tickers(request.text)
+        log_response(logger, endpoint, {"tickers": result["tickers"], "count": result["count"]}, success=True)
+        return result
+        
+    except httpx.HTTPStatusError as e:
+        error_msg = f"Third-party API error: {e.response.status_code}"
+        log_error(logger, endpoint, error_msg)
+        raise HTTPException(status_code=502, detail=error_msg)
+    except httpx.TimeoutException:
+        error_msg = "Third-party API timeout"
+        log_error(logger, endpoint, error_msg)
+        raise HTTPException(status_code=504, detail=error_msg)
+    except Exception as e:
+        log_error(logger, endpoint, e)
+        raise HTTPException(status_code=500, detail=str(e))
+    
+
+@app.post("/api/deepseek/correlationsummary", tags=["Chat AI Models"])
+async def correlation_summary(correlation_data: Dict[str, Any] = Body(...)):
+    """
+    Generate AI-powered correlation analysis summary using DeepSeek API
+    """
+    endpoint = "POST /api/deepseek/correlationsummary"
+    log_request(logger, endpoint, {"data_keys": list(correlation_data.keys()) if isinstance(correlation_data, dict) else []})
+    
+    try:
+        # Validate input
+        if not correlation_data or not isinstance(correlation_data, dict):
+            raise HTTPException(status_code=400, detail="correlation_data must be a non-empty dictionary")
+        
+        # Use mock data if USING_MOCK_DATA is enabled
+        if USING_MOCK_DATA:
+            import asyncio
+            logger.info("[MOCK MODE] Using mock DeepSeek analysis data")
+            
+            # Sleep for 2 seconds to simulate API call
+            await asyncio.sleep(2)
+            
+            # Load mock data
+            mock_file = Path(__file__).parent.parent / "_lib" / "mock_deepseek_analysis.json"
+            
+            if not mock_file.exists():
+                raise HTTPException(status_code=404, detail="Mock DeepSeek analysis file not found")
+            
+            with open(mock_file, 'r', encoding='utf-8') as f:
+                result = json.load(f)
+            
+            return result
+        
+        # Call DeepSeek client for real API mode
+        result = await deepseek_client.generate_correlation_summary(correlation_data)
+        
+        # Log response
+        log_response(
+            logger, 
+            endpoint, 
+            {
+                "source": result.get("source", "api"),
+                "has_title": bool(result.get("title")),
+                "has_summary": bool(result.get("summary"))
+            }, 
+            success=True
+        )
+        
+        return result
+        
+    except HTTPException:
+        raise
+    except Exception as e:
+        log_error(logger, endpoint, f"Failed to generate correlation summary: {e}")
+        raise HTTPException(status_code=500, detail="Failed to generate correlation summary")
+    
+    
+@app.get("/api/market-summary/technical-indicators")
+async def get_market_summary_with_technical_indicators(
+    ticker: str = Query(..., description="Ticker symbol (e.g., BTC, AAPL, EUR/USD)"),
+    market: str = Query(..., description="Market type: crypto, stock, forex, futures"),
+    days: int = Query(12, ge=5, le=30, description="Number of days for historical data (5-30)")
+):
+    """
+    Get market summary with technical indicators for the last N days
+    Returns: 24h High/Low, Volume, SMA, EMA, MACD, RSI, 24h Change, N-day Change
+    """
+    endpoint = f"GET /api/market-summary/technical-indicators"
+    log_request(logger, endpoint, {"ticker": ticker, "market": market, "days": days})
+    
+    try:
+        # Validate market type
+        valid_markets = ["crypto", "stock", "forex", "futures"]
+        if market not in valid_markets:
+            raise HTTPException(
+                status_code=400,
+                detail=f"Invalid market type. Must be one of: {', '.join(valid_markets)}"
+            )
+        
+        # Futures use forex endpoint
+        api_market = "forex" if market == "futures" else market
+        
+        # Get market summary with indicators
+        result = await polygon_client.get_market_summary_with_indicators(
+            ticker=ticker,
+            market=api_market,
+            days=days
+        )
+        
+        if not result.get('success'):
+            raise HTTPException(
+                status_code=404,
+                detail=result.get('error', 'Failed to fetch market data')
+            )
+        
+        log_response(logger, endpoint, result)
+        return result
+    
+    except HTTPException:
+        raise
+    except Exception as e:
+        log_error(logger, endpoint, str(e))
+        raise HTTPException(status_code=500, detail=str(e))
+    
+@app.get("/api/comprehensive/top_list")   
+async def get_comprehensive_top_list(
+    market: str = Query("stocks", description="Market type: stocks, forex, futures, crypto")
+):
+    endpoint = f"GET /api/comprehensive/top_list?market={market}"
+    log_request(logger, endpoint, {"market": market})
+    
+    try:
+        valid_markets = ["stocks", "forex", "futures", "crypto"]
+        if market not in valid_markets:
+            raise HTTPException(status_code=400, detail=f"Invalid market type. Must be one of: {', '.join(valid_markets)}")
+        
+        if market in ["crypto", "forex", "stocks"]:
+            market_mapping = {"crypto": "crypto", "forex": "fx", "stocks": "stocks"}
+            api_market = market if USING_MOCK_DATA else market_mapping[market]
+            result = await polygon_client.get_comprehensive_market_data(api_market, limit=50)
+            log_response(logger, endpoint, {"count": result.get("count", 0), "mock": USING_MOCK_DATA}, success=result.get("success", False))
+            return result
+        
+        elif market == "futures":
+            if USING_MOCK_DATA:
+                result = await polygon_client.get_comprehensive_market_data(market, limit=50)
+                log_response(logger, endpoint, {"count": result.get("count", 0), "mock": True}, success=result.get("success", False))
+                return result
+            
+            futures_data_path = os.path.join(os.path.dirname(__file__), "../_lib/mock_list_futures.json")
+            with open(futures_data_path, 'r', encoding='utf-8') as f:
+                futures_data = json.load(f)
+            
+            futures_list = futures_data.get("futures", [])
+            transformed_data = await twelvedata_client.process_futures_list(futures_list)
+            
+            result = {
+                "success": True,
+                "market": market,
+                "count": len(transformed_data),
+                "data": transformed_data
+            }
+            
+            log_response(logger, endpoint, {"count": len(transformed_data), "mock": False}, success=True)
+            return result
+        
+        raise HTTPException(status_code=400, detail=f"Unsupported market type: {market}")
+        
+    except HTTPException:
+        raise
+    except Exception as e:
+        log_error(logger, endpoint, e)
+        raise HTTPException(status_code=500, detail=str(e))
+    
+
+
+@app.post("/api/ai/generate-report", tags=["Chat AI Models"])
+async def generate_ai_report(request: ChatGPTRequest):
+    """Generate AI research report based on user query"""
+    endpoint = "POST /api/ai/generate-report"
+    params = {
+        "query": request.query[:100] + "..." if len(request.query) > 100 else request.query,
+        "model": request.model,
+        "max_tokens": request.max_tokens,
+        "temperature": request.temperature
+    }
+    log_request(logger, endpoint, params)
+    
+    try:
+        result = await chatgpt_client.generate_report(
+            query=request.query,
+            model=request.model,
+            max_tokens=request.max_tokens,
+            temperature=request.temperature
+        )
+        log_response(logger, endpoint, result, success=result.get("success", True))
+        return result
+    except Exception as e:
+        log_error(logger, endpoint, e)
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@app.post("/api/ai/chat", tags=["Chat AI Models"])
+async def chat_with_ai(request: ChatMessagesRequest):
+    """Chat with AI assistant with conversation context"""
+    endpoint = "POST /api/ai/chat"
+    params = {
+        "model": request.model,
+        "messages_count": len(request.messages),
+        "max_tokens": request.max_tokens,
+        "temperature": request.temperature
+    }
+    log_request(logger, endpoint, params)
+    
+    try:
+        # Convert Pydantic models to dict for the client
+        messages_dict = [{"role": msg.role, "content": msg.content} for msg in request.messages]
+
+        # Rule-based landing chat logic; fall back to LLM if not matched
+        rule_based = generate_chat_reply_new(messages_dict)
+        if rule_based:
+            log_response(logger, endpoint, {"type": rule_based.get("type"), "source": rule_based.get("source")}, success=True)
+            return rule_based
+        
+        result = await chatgpt_client.chat_with_context(
+            messages=messages_dict,
+            model=request.model,
+            max_tokens=request.max_tokens,
+            temperature=request.temperature
+        )
+        log_response(logger, endpoint, result, success=result.get("success", True))
+        return result
+    except Exception as e:
+        log_error(logger, endpoint, e)
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@app.get("/api/whale/btc", tags=["Whale"])
+async def get_btc_whale_transactions(
+    limit: int = 50,
+    min_value: int = 100000000
+):
+    """Get large BTC transactions (whale activity)"""
+    endpoint = "GET /api/whale/btc"
+    params = {"limit": limit, "min_value": min_value}
+    log_request(logger, endpoint, params)
+    
+    try:
+        result = await blockcypher_client.get_large_transactions(
+            limit=limit,
+            min_value=min_value
+        )
+        log_response(logger, endpoint, result, success=result.get("success", True))
+        return result
+    except Exception as e:
+        log_error(logger, endpoint, e)
+        raise HTTPException(status_code=500, detail=str(e))
+    
+
+@app.get("/api/news/sentiment",tags=["News"])
+async def get_news_sentiment(
+    tickers: Optional[str] = None,
+    topics: Optional[str] = None,
+    time_from: Optional[str] = None,
+    time_to: Optional[str] = None,
+    sort: str = "LATEST",
+    limit: int = 50,
+    market: Optional[str] = None
+):
+    endpoint = "GET /api/news/sentiment"
+    log_request(logger, endpoint, {
+        "tickers": tickers,
+        "topics": topics,
+        "time_from": time_from,
+        "time_to": time_to,
+        "sort": sort,
+        "limit": limit,
+        "market": market
+    })
+    
+    try:
+        if USING_MOCK_DATA:
+            if market == "crypto":
+                mock_file = Path(__file__).parent.parent / "_lib" / "mock_news_sentiment_crypto.json"
+            elif market == "forex":
+                mock_file = Path(__file__).parent.parent / "_lib" / "mock_news_sentiment_forex.json"
+            else:
+                mock_file = Path(__file__).parent.parent / "_lib" / "mock_news_sentiment_stocks.json"
+            
+            logger.info(f"[MOCK MODE] Loading mock data from: {mock_file}")
+            
+            with open(mock_file, 'r') as f:
+                mock_data = json.load(f)
+            
+            articles = mock_data.get("feed") or mock_data.get("items", [])
+            logger.info(f"[MOCK MODE] Mock data loaded: {len(articles)} articles")
+            
+            news_items = []
+            for article in articles:
+                ticker_sentiments = []
+                raw_sentiments = article.get("ticker_sentiments") or article.get("ticker_sentiment", [])
+                
+                for ts in raw_sentiments:
+                    ticker_sentiments.append({
+                        "ticker": ts.get("ticker"),
+                        "relevance_score": float(ts.get("relevance_score", 0)),
+                        "sentiment_score": float(ts.get("sentiment_score") or ts.get("ticker_sentiment_score", 0)),
+                        "sentiment_label": ts.get("sentiment_label") or ts.get("ticker_sentiment_label", "Neutral")
+                    })
+                
+                topics_list = []
+                for topic in article.get("topics", []):
+                    topics_list.append({
+                        "topic": topic.get("topic"),
+                        "relevance_score": float(topic.get("relevance_score", 0))
+                    })
+                
+                news_items.append({
+                    "title": article.get("title"),
+                    "url": article.get("url"),
+                    "time_published": article.get("time_published"),
+                    "authors": article.get("authors", []),
+                    "summary": article.get("summary"),
+                    "banner_image": article.get("banner_image"),
+                    "source": article.get("source"),
+                    "category": article.get("category") or article.get("category_within_source"),
+                    "source_domain": article.get("source_domain"),
+                    "overall_sentiment_score": float(article.get("overall_sentiment_score", 0)),
+                    "overall_sentiment_label": article.get("overall_sentiment_label", "Neutral"),
+                    "ticker_sentiments": ticker_sentiments,
+                    "topics": topics_list
+                })
+            
+            if tickers:
+                requested_tickers = [t.strip().upper() for t in tickers.split(",")]
+                logger.info(f"[MOCK MODE] Market: {market}, Filtering for tickers: {requested_tickers}")
+                
+                filtered_items = []
+                for item in news_items:
+                    item_tickers = []
+                    for ts in item.get("ticker_sentiments", []):
+                        ticker = ts.get("ticker", "")
+                        if market == "forex" and ticker.startswith("FOREX:"):
+                            item_tickers.append(ticker.replace("FOREX:", ""))
+                        elif market == "crypto" and ticker.startswith("CRYPTO:"):
+                            item_tickers.append(ticker.replace("CRYPTO:", ""))
+                        else:
+                            item_tickers.append(ticker)
+                    
+                    if any(rt in item_tickers for rt in requested_tickers):
+                        filtered_items.append(item)
+                
+                news_items = filtered_items
+                logger.info(f"[MOCK MODE] After filtering: {len(news_items)} articles")
+            
+            news_items = news_items[:limit]
+            logger.info(f"[MOCK MODE] Returning {len(news_items)} articles")
+            
+            return {
+                "success": True,
+                "provider": "Mock Data",
+                "items": news_items,
+                "count": len(news_items),
+                "sentiment_score_definition": mock_data.get("sentiment_score_definition")
+            }
+        
+        else:
+            logger.info(f"[API MODE] Calling AlphaVantage API for market: {market}")
+            
+            formatted_tickers = tickers
+            if tickers:
+                prefix = "CRYPTO:" if market == "crypto" else "FOREX:" if market == "forex" else ""
+                if prefix:
+                    formatted_tickers = ",".join([
+                        f"{prefix}{t.strip().upper()}" if not t.strip().startswith(prefix) else t.strip().upper()
+                        for t in tickers.split(",")
+                    ])
+            
+            logger.info(f"[API MODE] Formatted tickers: {formatted_tickers}")
+            
+            result = await news_client.get_news_sentiment(
+                tickers=formatted_tickers,
+                topics=topics,
+                time_from=time_from,
+                time_to=time_to,
+                sort=sort,
+                limit=limit
+            )
+            
+            log_response(logger, endpoint, result, success=result.get("success", True))
+            return result
+        
+    except Exception as e:
+        log_error(logger, endpoint, e)
+        raise HTTPException(status_code=500, detail=str(e))
+
+@app.get("/api/preference_list")
+async def get_preference_list(
+    category: Optional[str] = Query(None, description="Filter by category: crypto, stock, forex, futures. If not provided, returns all.")
+):
+    """
+    Get available assets for user preference selection from database.
+    """
+    endpoint = f"GET /api/preference_list?category={category}"
+    log_request(logger, endpoint, {"category": category})
+
+    conn = None
+    cursor = None
+    try:
+        conn = get_db_conn()
+        cursor = conn.cursor(cursor_factory=RealDictCursor)
+
+        # Build query based on category filter
+        if category:
+            # Validate category
+            valid_categories = ['crypto', 'stock', 'forex', 'futures']
+            if category not in valid_categories:
+                raise HTTPException(
+                    status_code=400, 
+                    detail=f"Invalid category. Must be one of: {', '.join(valid_categories)}"
+                )
+            
+            query = """
+                SELECT crypto_id, name, symbol_binance, category
+                FROM reference.cryptocurrencies
+                WHERE category = %s AND is_active = TRUE
+                ORDER BY name ASC
+            """
+            cursor.execute(query, (category,))
+        else:
+            query = """
+                SELECT crypto_id, name, symbol_binance, category
+                FROM reference.cryptocurrencies
+                WHERE is_active = TRUE
+                ORDER BY category ASC, name ASC
+            """
+            cursor.execute(query)
+
+        assets = cursor.fetchall()
+
+        # Group assets by category
+        grouped = {
+            "cryptocurrencies": [],
+            "us_stocks": [],
+            "forex_pairs": [],
+            "metal_futures": []
+        }
+
+        category_map = {
+            "crypto": "cryptocurrencies",
+            "stock": "us_stocks",
+            "forex": "forex_pairs",
+            "futures": "metal_futures"
+        }
+
+        for asset in assets:
+            group_key = category_map.get(asset['category'])
+            if group_key:
+                grouped[group_key].append({
+                    "crypto_id": asset['crypto_id'],  # Keep using crypto_id for consistency
+                    "name": asset['name'],
+                    "symbol": asset['symbol_binance'],
+                    "category": asset['category']
+                })
+
+        result = {
+            "total_count": len(assets),
+            "assets": grouped
+        }
+
+        log_response(logger, endpoint, {"total_count": len(assets)}, success=True)
+        return result
+
+    except HTTPException:
+        raise
+    except Exception as e:
+        log_error(logger, endpoint, e)
+        raise HTTPException(status_code=500, detail=str(e))
+    finally:
+        if cursor:
+            cursor.close()
+        if conn:
+            conn.close()
+
+
+# Include presentation routes with /v1 prefix
+app.include_router(routes.router, prefix="/v1")
+
+# ========== Reddit API Endpoints ==========
+@app.get("/api/reddit/subreddit/{subreddit}", tags=["Reddit"])
+async def get_reddit_posts(
+    subreddit: str,
+    sort: str = Query("hot", description="Sort method: hot, new, top, rising"),
+    limit: int = Query(25, description="Number of posts to fetch"),
+    timeframe: str = Query("day", description="Timeframe: hour, day, week, month, year, all")
+):
+    """Get posts from a specific subreddit"""
+    endpoint = f"GET /api/reddit/subreddit/{subreddit}"
+    params = {"subreddit": subreddit, "sort": sort, "limit": limit, "timeframe": timeframe}
+    log_request(logger, endpoint, params)
+    
+    try:
+        result = await reddit_client.get_subreddit_posts(
+            subreddit=subreddit,
+            sort=sort,
+            limit=limit,
+            timeframe=timeframe
+        )
+        log_response(logger, endpoint, result, success=result.get("success", True))
+        return result
+    except Exception as e:
+        log_error(logger, endpoint, e)
+        raise HTTPException(status_code=500, detail=str(e))
