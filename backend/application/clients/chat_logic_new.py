@@ -2,73 +2,119 @@ import random
 import re
 from typing import Dict, Any, List, Optional
 
+# ----------------------------------------
+# ASSET DEFINITIONS
+# ----------------------------------------
 ASSET_CHIPS = [
-    {"key": "gold", "label": "Gold"},
-    {"key": "bitcoin", "label": "Bitcoin"},
-    {"key": "ethereum", "label": "Ethereum"},
-    {"key": "us stocks", "label": "US Stocks"},
-    {"key": "indices", "label": "Indices"},
+    {"key": "gold", "label": "Gold", "icon": "🟡"},
+    {"key": "bitcoin", "label": "Bitcoin", "icon": "₿"},
+    {"key": "ethereum", "label": "Ethereum", "icon": "Ξ"},
+    {"key": "us stocks", "label": "US Stocks", "icon": "📈"},
+    {"key": "indices", "label": "Indices", "icon": "🌍"},
 ]
 
+# ----------------------------------------
+# RESPONSE TEMPLATES
+# ----------------------------------------
 RESPONSE1_TEMPLATES = [
-    "Thanks for your question. Before we dive into anything specific, let’s first choose the market or asset you’re interested in.\nThis helps us build a clear and useful starting point.",
-    "Great. To get started, tell me which market you want to explore. Pick one from below.",
-    "I can definitely help with that.\nBut markets are wide, so let’s narrow things down. Choose a category below and I’ll walk you through what’s happening.",
-    "To give you meaningful insights, we need a focus point first.\nSelect one of the market areas below and we’ll build the picture step by step.",
+    # V1
+    "I understand your question. Before I can interpret it in a healthier way for you, let’s first take a look at the overall market environment.\nIf you’re ready, we can go through it step by step.",
+    # V2
+    "I see what you’re asking. To frame this properly, it will help to quickly review some key market signals first.\nShall we begin?",
+    # V3
+    "This is an important question. Before I answer, let’s briefly look at what’s currently happening in the market so that the interpretation makes more sense.\nAre you ready?",
+    # V4
+    "I’ve picked up your question. To give you a clearer perspective, I’d first like to take a quick look at the overall market environment.\nShall we go through it together?",
 ]
+
+# Response1.1 prompt (ambiguous/unstructured with buttons)
+RESPONSE1_1_PROMPT = (
+    "You’ve asked a broad market-related question, which is totally fine.\n"
+    "To give you a clearer perspective, could you first choose which area you’re most interested in?"
+)
 
 SOCIAL_EXPLANATION_TEMPLATES = [
-    "Safeguard’s social score reflects both how intensely people are talking about this asset and whether the tone is optimistic or fearful.",
-    "This score combines discussion volume with emotional tone to show how the market feels today.",
-    "It blends how much people are talking about the asset and the mood behind those discussions.",
-    "We calculate this score by measuring the level of activity around the asset and analyzing whether the conversations lean positive, negative or neutral.",
-    "This gives you a quick snapshot of today’s market mood.",
+    # V1
+    "Safeguard uses a score that evaluates these discussions based on both intensity and emotional tone.",
+    # V2
+    "At this stage, Safeguard proceeds using a dedicated score that summarizes social media discussions within a single framework.",
+    # V3
+    "The Safeguard Social Media Score considers not only the volume of conversations, but also their tone.",
+    # V4
+    "This assessment is based on the score Safeguard uses to make sense of social discussions.",
+    # V5
+    "Here, Safeguard relies on a score designed to help interpret social media activity more clearly.",
 ]
 
-
+# ----------------------------------------
+# HELPERS
+# ----------------------------------------
 def _normalize(text: str) -> str:
     return text.lower().strip()
 
 
-def _has_greeting_or_ambiguous(text: str) -> bool:
-    greetings = ["hello", "hi", "hey", "what can you do", "what do you do", "help", "???", "what can this app do"]
+def _ambiguous_or_unstructured_(text: str) -> bool:
+    """
+    Ambiguous if: empty, greeting-like, or very short without alphanumerics.
+    Asset-only detection handled separately (single-asset → Response1.1 in main flow).
+    """
     lowered = _normalize(text)
+    greetings = ["hello", "hi", "hey", "what can you do", "help", "???", "what is this", "what do you do"]
+
     if not lowered:
         return True
-    if any(g in lowered for g in greetings):
+
+    if lowered in greetings:
         return True
+
+    # Very short with no alphanumerics (punctuation only, etc.)
     if len(lowered.split()) <= 2 and not re.search(r"[A-Za-z0-9]", lowered):
         return True
+
     return False
 
 
 def _extract_asset(text: str) -> Optional[str]:
+    """
+    Strict asset extraction using word boundaries; falls back to simple fuzzy.
+    """
     lowered = _normalize(text)
     for chip in ASSET_CHIPS:
-        if chip["key"] in lowered or chip["label"].lower() in lowered:
+        key = re.escape(chip["key"])
+        label = re.escape(chip["label"].lower())
+        if re.search(rf"\b{key}\b", lowered) or re.search(rf"\b{label}\b", lowered):
+            return chip["label"]
+
+    # simple fuzzy: allow 1-2 char differences
+    def similar(a: str, b: str) -> bool:
+        if abs(len(a) - len(b)) > 2:
+            return False
+        diff = sum(x != y for x, y in zip(a, b))
+        return diff <= 2
+
+    for chip in ASSET_CHIPS:
+        if similar(lowered, chip["key"]) or similar(lowered, chip["label"].lower()):
             return chip["label"]
     return None
 
-
-def _build_response1() -> Dict[str, Any]:
-    template = random.choice(RESPONSE1_TEMPLATES)
-    return {
+# ----------------------------------------
+# BUILDERS
+# ----------------------------------------
+def _build_response1(include_assets: bool) -> Dict[str, Any]:
+    template = RESPONSE1_1_PROMPT if include_assets else random.choice(RESPONSE1_TEMPLATES)
+    payload: Dict[str, Any] = {
         "success": True,
         "source": "rule_based_v1",
-        "type": "select_asset",
+        "type": "response1_1_select_asset" if include_assets else "response1_context_only",
         "reply": template,
-        "assets": ASSET_CHIPS,
     }
+    if include_assets:
+        payload["assets"] = ASSET_CHIPS
+    return payload
 
 
 def _mock_social_card(asset: str) -> Dict[str, Any]:
-    # Simple deterministic mock to keep the response predictable
-    return {
-        "asset": asset,
-        "score": 68,
-        "tone": "Positive",
-        "intensity": "High",
-    }
+    return {"asset": asset, "score": 68, "tone": "Positive", "intensity": "High"}
 
 
 def _mock_news(asset: str) -> List[str]:
@@ -81,45 +127,44 @@ def _mock_news(asset: str) -> List[str]:
 
 def _build_response2(asset: str) -> Dict[str, Any]:
     opener = f"Great — let’s take a look at what the social environment around {asset} looks like today."
-    explanation = random.choice(SOCIAL_EXPLANATION_TEMPLATES)
-    news_lead = "To understand what may be influencing this sentiment, here are today’s relevant headlines."
-
     return {
         "success": True,
         "source": "rule_based_v1",
-        "type": "asset_overview",
+        "type": "response2_asset_overview",
         "asset": asset,
         "reply": opener,
-        "social_explanation": explanation,
+        "social_explanation": random.choice(SOCIAL_EXPLANATION_TEMPLATES),
         "social_card": _mock_social_card(asset),
-        "news_intro": news_lead,
+        "news_intro": "To understand what may be influencing this sentiment, here are today’s relevant headlines.",
         "news": _mock_news(asset),
+        "cta": "Shall we take one more step?",
     }
 
-
+# ----------------------------------------
+# MAIN ENTRY
+# ----------------------------------------
 def generate_chat_reply_new(messages: List[Dict[str, str]]) -> Optional[Dict[str, Any]]:
     """
-    Rule-based reply builder for the landing chat experience.
-    Returns a structured payload if a rule matches; otherwise None.
+    Flow (latest user message):
+    1) If contains asset -> Response2.
+    2) Else if ambiguous -> Response1.1 (with buttons).
+    3) Else -> Response1 (no buttons).
     """
     if not messages:
-        return _build_response1()
+        return _build_response1(include_assets=True)
 
-    # Grab the latest user message
     user_messages = [m for m in messages if m.get("role") == "user"]
     if not user_messages:
-        return _build_response1()
+        return _build_response1(include_assets=True)
 
-    last_user = user_messages[-1].get("content", "") or ""
-    asset = _extract_asset(last_user)
+    last_msg = user_messages[-1].get("content", "") or ""
+    asset = _extract_asset(last_msg)
 
-    # Response 1 triggers: first message, greetings/ambiguous, no asset context
-    if len(user_messages) == 1 or _has_greeting_or_ambiguous(last_user) or not asset:
-        return _build_response1()
-
-    # Response 2 triggers: asset mentioned without a concrete question
-    if asset and ("?" not in last_user and len(last_user.split()) <= 6):
+    # Primary flow: asset > ambiguous > context
+    if asset:
         return _build_response2(asset)
 
-    # Fallback to None -> let the upstream model handle free-form questions
-    return None
+    if _ambiguous_or_unstructured_(last_msg):
+        return _build_response1(include_assets=True)
+
+    return _build_response1(include_assets=False)
