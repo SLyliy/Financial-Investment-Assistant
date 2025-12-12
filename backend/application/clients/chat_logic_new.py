@@ -59,6 +59,7 @@ def _ambiguous_or_unstructured_(text: str) -> bool:
     Asset-only detection handled separately (single-asset → Response1.1 in main flow).
     """
     lowered = _normalize(text)
+    # --- Need to replace 硬编码 ---
     greetings = ["hello", "hi", "hey", "what can you do", "help", "???", "what is this", "what do you do"]
 
     if not lowered:
@@ -114,10 +115,12 @@ def _build_response1(include_assets: bool) -> Dict[str, Any]:
 
 
 def _mock_social_card(asset: str) -> Dict[str, Any]:
+    # --- Need to replace 硬编码 ---
     return {"asset": asset, "score": 68, "tone": "Positive", "intensity": "High"}
 
 
 def _mock_news(asset: str) -> List[str]:
+    # --- Need to replace 硬编码 ---
     return [
         f"{asset} sees strong institutional inflows today",
         "ETF activity pushes sentiment higher",
@@ -127,6 +130,7 @@ def _mock_news(asset: str) -> List[str]:
 
 def _build_response2(asset: str) -> Dict[str, Any]:
     opener = f"Great — let’s take a look at what the social environment around {asset} looks like today."
+    # --- Need to replace 硬编码 ---
     return {
         "success": True,
         "source": "rule_based_v1",
