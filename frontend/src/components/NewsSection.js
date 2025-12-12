@@ -14,7 +14,7 @@ export default function NewsSection({ coin, preferredCoins = [], isStock = false
   const [relatedInput, setRelatedInput] = useState('1');
   const [generalInput, setGeneralInput] = useState('1');
   const [mode, setMode] = useState('related'); // 'related' | 'general'
-
+  const userMode = "demo";
   useEffect(() => {
     let isMounted = true;
     setLoading(true);
@@ -247,7 +247,20 @@ export default function NewsSection({ coin, preferredCoins = [], isStock = false
   const sortByTimeDesc = arr => arr.slice().sort((a, b) => new Date(b.time) - new Date(a.time));
   relatedNews = sortByTimeDesc(relatedNews);
   generalNews = sortByTimeDesc(generalNews);
+  // Demo users only section: 
+  if (userMode === "demo") {
+    if (relatedNews.length > 5) {
+      relatedNews = relatedNews.slice(1, 6);
 
+    }
+    if (generalNews.length > 5) {
+      generalNews = generalNews.slice(1, 6);
+    }
+  }
+  const hasMoreRelated = userMode === "demo" && relatedNews.length >= 5;
+  const hasMoreGeneral = userMode === "demo" && generalNews.length >= 5;
+
+  //
   const relatedTotalPages = Math.max(1, Math.ceil(relatedNews.length / PAGE_SIZE));
   const generalTotalPages = Math.max(1, Math.ceil(generalNews.length / PAGE_SIZE));
 
@@ -340,6 +353,14 @@ export default function NewsSection({ coin, preferredCoins = [], isStock = false
   };
 
   const Pagination = ({ current, total, onChange, inputValue, setInput, totalItems }) => {
+    // console.log("Pagination");
+    // console.log(current);
+    // console.log(total);
+    // console.log(onChange);
+    // console.log(inputValue);
+    // console.log(setInput);
+    // console.log(totalItems);
+    // console.log("Pagination End");
     const goPrev = () => onChange(Math.max(1, current - 1));
     const goNext = () => onChange(Math.min(total, current + 1));
     const commitInput = (raw) => {
@@ -414,7 +435,13 @@ export default function NewsSection({ coin, preferredCoins = [], isStock = false
       </div>
     );
   };
-
+  const DemoLockedNotice = () => (
+    <div className="mt-4 pt-4 border-t border-border text-xs text-muted-foreground text-center">
+      <span className="font-semibold">Demo version</span> — additional news is locked.
+      <br />
+      Upgrade to access extended coverage and deeper sentiment analysis.
+    </div>
+  );
   return (
     <>
       <div>
@@ -452,6 +479,7 @@ export default function NewsSection({ coin, preferredCoins = [], isStock = false
                       setInput={setRelatedInput}
                       totalItems={relatedNews.length}
                     />
+                     {hasMoreRelated && <DemoLockedNotice />}
                   </>
                 )}
               </div>
@@ -470,6 +498,7 @@ export default function NewsSection({ coin, preferredCoins = [], isStock = false
                       setInput={setGeneralInput}
                       totalItems={generalNews.length}
                     />
+                    {hasMoreGeneral && <DemoLockedNotice />}
                   </>
                 )}
               </div>
