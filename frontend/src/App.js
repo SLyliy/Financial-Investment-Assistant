@@ -19,10 +19,7 @@ import FuturesAnalyze from './pages/Analysis/FuturesAnalyze';
 import TickerAnalyze from './pages/Analysis/TickerAnalyze';
 import CalendarPage from './pages/CalendarPage';
 import Userguide from './pages/Userguide';
-<<<<<<< HEAD
 import LandingChat_new from './pages/LandingChat_new';
-=======
->>>>>>> 9e78222b2c548c07c17589a1184820f7c6356edf
 
 function AppShell() {
   const location = useLocation();
@@ -34,11 +31,8 @@ function AppShell() {
       <Navbar />
       <main className="flex-1 py-[64px] px-4">
         <Routes>
-<<<<<<< HEAD
-          <Route path="/" element={<LandingChat_new />} />
-=======
           <Route path="/" element={<ComprehensiveTable isLandingPage={true} />} />
->>>>>>> 9e78222b2c548c07c17589a1184820f7c6356edf
+          <Route path="/landing-chat" element={<LandingChat_new />} />
           <Route path="/login" element={<Login />} />
           <Route path="/signup" element={<Signup />} />
           <Route path="/pricing" element={<Pricing />} />

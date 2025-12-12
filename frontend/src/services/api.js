@@ -355,28 +355,7 @@ class ApiService {
     }, '/api');
   }
 
-<<<<<<< HEAD
-  // Chat endpoint for landing page
-  async chatLanding(message) {
-    const body = {
-      model: 'gpt-3.5-turbo',
-      messages: [{ role: 'user', content: message }],
-      max_tokens: 250,
-      temperature: 0.7,
-    };
-    return this.makeRequest('/ai/chat', {
-      method: 'POST',
-      body: JSON.stringify(body),
-    }, '/api');
-  }
-
 }
 
 
 export const apiService = new ApiService();
-=======
-}
-
-
-export const apiService = new ApiService();
->>>>>>> 9e78222b2c548c07c17589a1184820f7c6356edf

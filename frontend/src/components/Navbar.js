@@ -152,12 +152,22 @@ const Navbar = () => {
           <div className="hidden md:flex items-center gap-3">
             {user ? (
               <>
-                <motion.div whileHover={{ scale: 1.05 }} whileTap={{ scale: 0.95 }}>
-                  <Button 
-                    variant="outline" 
-                    onClick={() => navigate('/userguide')}
-                    className="bg-indigo-500/20 border-indigo-500/50 hover:bg-indigo-500/30 hover:border-indigo-500/70 text-base font-semibold"
-                  >
+              <motion.div whileHover={{ scale: 1.05 }} whileTap={{ scale: 0.95 }}>
+                <Button 
+                  variant="outline" 
+                  onClick={() => navigate('/landing-chat')}
+                  className="bg-indigo-500/20 border-indigo-500/50 hover:bg-indigo-500/30 hover:border-indigo-500/70 text-base font-semibold"
+                >
+                  Chat
+                </Button>
+              </motion.div>
+
+              <motion.div whileHover={{ scale: 1.05 }} whileTap={{ scale: 0.95 }}>
+                <Button 
+                  variant="outline" 
+                  onClick={() => navigate('/userguide')}
+                  className="bg-indigo-500/20 border-indigo-500/50 hover:bg-indigo-500/30 hover:border-indigo-500/70 text-base font-semibold"
+                >
                     Guide
                   </Button>
                 </motion.div>
@@ -221,12 +231,22 @@ const Navbar = () => {
               </>
             ) : (
               <>
-                <motion.div whileHover={{ scale: 1.05 }} whileTap={{ scale: 0.95 }}>
-                  <Button 
-                    variant="outline" 
-                    onClick={() => navigate('/userguide')}
-                    className="bg-indigo-500/20 border-indigo-500/50 hover:bg-indigo-500/30 hover:border-indigo-500/70 text-base font-semibold"
-                  >
+              <motion.div whileHover={{ scale: 1.05 }} whileTap={{ scale: 0.95 }}>
+                <Button 
+                  variant="outline" 
+                  onClick={() => navigate('/landing-chat')}
+                  className="bg-indigo-500/20 border-indigo-500/50 hover:bg-indigo-500/30 hover:border-indigo-500/70 text-base font-semibold"
+                >
+                  Chat
+                </Button>
+              </motion.div>
+
+              <motion.div whileHover={{ scale: 1.05 }} whileTap={{ scale: 0.95 }}>
+                <Button 
+                  variant="outline" 
+                  onClick={() => navigate('/userguide')}
+                  className="bg-indigo-500/20 border-indigo-500/50 hover:bg-indigo-500/30 hover:border-indigo-500/70 text-base font-semibold"
+                >
                     Guide
                   </Button>
                 </motion.div>
