@@ -77,7 +77,11 @@ services:
       - db-init
     restart: unless-stopped
     command: ["bash", "./data/wait-for-db-init.sh"]
+<<<<<<< HEAD
 
+=======
+    entrypoint: ["/bin/bash", "-c", "dos2unix /app/data/wait-for-db-init.sh 2>/dev/null || sed -i 's/\\r$//' /app/data/wait-for-db-init.sh && /app/data/wait-for-db-init.sh"]
+>>>>>>> 9e78222b2c548c07c17589a1184820f7c6356edf
   ollama:
     build:
       context: .

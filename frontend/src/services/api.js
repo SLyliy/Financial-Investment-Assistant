@@ -355,6 +355,7 @@ class ApiService {
     }, '/api');
   }
 
+<<<<<<< HEAD
   // Chat endpoint for landing page
   async chatLanding(message) {
     const body = {
@@ -373,3 +374,9 @@ class ApiService {
 
 
 export const apiService = new ApiService();
+=======
+}
+
+
+export const apiService = new ApiService();
+>>>>>>> 9e78222b2c548c07c17589a1184820f7c6356edf

@@ -18,7 +18,10 @@ from application.clients.twelvedata_client import TwelveDataClient
 from application.clients.correlation import CorrelationAnalyzer
 from application.clients.chatgpt_client import ChatGPTClient, ChatGPTRequest, ChatMessagesRequest
 from application.clients.deepseek_client import DeepSeekClient
+<<<<<<< HEAD
 from application.clients.chat_logic_new import generate_chat_reply_new
+=======
+>>>>>>> 9e78222b2c548c07c17589a1184820f7c6356edf
 from application.clients.whale_tracking import BlockCypherClient
 from application.clients.news_sentiment import NewsSentimentClient
 from application.clients.reddit import RedditAPIClient
@@ -433,12 +436,15 @@ async def chat_with_ai(request: ChatMessagesRequest):
     try:
         # Convert Pydantic models to dict for the client
         messages_dict = [{"role": msg.role, "content": msg.content} for msg in request.messages]
+<<<<<<< HEAD
 
         # Rule-based landing chat logic; fall back to LLM if not matched
         rule_based = generate_chat_reply_new(messages_dict)
         if rule_based:
             log_response(logger, endpoint, {"type": rule_based.get("type"), "source": rule_based.get("source")}, success=True)
             return rule_based
+=======
+>>>>>>> 9e78222b2c548c07c17589a1184820f7c6356edf
         
         result = await chatgpt_client.chat_with_context(
             messages=messages_dict,
@@ -728,4 +734,8 @@ async def get_reddit_posts(
         return result
     except Exception as e:
         log_error(logger, endpoint, e)
+<<<<<<< HEAD
         raise HTTPException(status_code=500, detail=str(e))
+=======
+        raise HTTPException(status_code=500, detail=str(e))
+>>>>>>> 9e78222b2c548c07c17589a1184820f7c6356edf
