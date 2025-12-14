@@ -356,17 +356,31 @@ class ApiService {
   }
 
   // Chat endpoint for landing page
-  async chatLanding(message) {
+  async chatLanding(messages) {
+    const normalizedMessages = Array.isArray(messages)
+      ? messages
+          .filter((m) => m && typeof m.content === 'string')
+          .map((m) => ({
+            role: m.role || 'user',
+            content: m.content,
+          }))
+      : [{ role: 'user', content: String(messages || '') }];
+
     const body = {
       model: 'gpt-3.5-turbo',
-      messages: [{ role: 'user', content: message }],
+      messages: normalizedMessages,
       max_tokens: 250,
       temperature: 0.7,
     };
-    return this.makeRequest('/ai/chat', {
-      method: 'POST',
-      body: JSON.stringify(body),
-    }, '/api');
+
+    return this.makeRequest(
+      '/ai/chat',
+      {
+        method: 'POST',
+        body: JSON.stringify(body),
+      },
+      '/api'
+    );
   }
 
 }
