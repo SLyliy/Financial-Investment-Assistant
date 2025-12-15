@@ -1,4 +1,5 @@
 import React, { useMemo, useRef, useState, useEffect } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { apiService } from '../services/api';
 import NewsSection from '../components/NewsSection';
 
@@ -27,6 +28,7 @@ function MessageBubble({ role, text, children }) {
  * Main Component
  * -------------------------------------- */
 export default function LandingChat_new() {
+  const navigate = useNavigate();
   const [input, setInput] = useState('');
   const [messages, setMessages] = useState([]);
   const [loading, setLoading] = useState(false);
@@ -149,6 +151,37 @@ export default function LandingChat_new() {
         }
       }
 
+      // 🔥 Response4: 导航到登录页面
+      if (response?.type === 'response4_navigate_login') {
+        console.log('[LandingChat] Response4 navigate login detected!', response);
+        // 先显示消息，然后导航
+        const navPath = response?.path || '/login';
+        setTimeout(() => {
+          console.log('[LandingChat] Now navigating to:', navPath);
+          navigate(navPath);
+        }, 1500);
+      }
+
+      // 🔥 Response4.1: 导航到 Dashboard
+      if (response?.type === 'response4_1_navigate_dashboard') {
+        console.log('[LandingChat] Response4.1 navigate dashboard detected!', response);
+        const navPath = response?.path || '/dashboard';
+        setTimeout(() => {
+          console.log('[LandingChat] Now navigating to:', navPath);
+          navigate(navPath);
+        }, 1500);
+      }
+
+      // 🔥 Response4.1: 导航到 AI Chat
+      if (response?.type === 'response4_1_navigate_ai_chat') {
+        console.log('[LandingChat] Response4.1 navigate AI Chat detected!', response);
+        const navPath = response?.path || '/ai-chat';
+        setTimeout(() => {
+          console.log('[LandingChat] Now navigating to:', navPath);
+          navigate(navPath);
+        }, 1500);
+      }
+
       const botMessages = [];
 
       // 1. 主要回复文本
@@ -179,8 +212,30 @@ export default function LandingChat_new() {
         }
       }
 
-      // 🔥 3. Continue 按钮（附加到上一条消息）
-      if (isResponse2 || response?.type === 'waiting_user_confirmation') {
+      // 🔥 3. Response2 后添加跟进消息（带 Continue 按钮）
+      if (isResponse2) {
+        // 添加一条新的跟进消息，询问是否继续看新闻
+        // 注意：文本不能包含后端 TO_NEWS 阶段的关键词
+        botMessages.push({
+          role: 'assistant',
+          text: 'Would you like to continue and see what\'s happening in the news?',
+          chips: [{ label: 'Continue', icon: '→' }],
+        });
+      }
+
+      // 🔥 3.1 Response3 后添加跟进消息（询问是否登录）
+      if (isResponse3) {
+        // 添加一条新的跟进消息，询问是否继续
+        // 注意：文本不能包含后端 ASK_LOGIN 阶段的关键词
+        botMessages.push({
+          role: 'assistant',
+          text: 'Feel free to browse through the articles. Click Continue when you\'re ready to proceed.',
+          chips: [{ label: 'Continue', icon: '→' }],
+        });
+      }
+
+      // 🔥 3.2 其他需要 Continue 的情况
+      if (response?.type === 'waiting_user_confirmation') {
         const lastMsg = botMessages[botMessages.length - 1];
         if (lastMsg) {
           lastMsg.chips = lastMsg.chips || [];
@@ -188,10 +243,53 @@ export default function LandingChat_new() {
         }
       }
 
-      // 4. Yes/No buttons (Response4)
-      if (response?.cta && !isResponse2 && response?.type !== 'waiting_user_confirmation') {
+      // 🔥 4. Response4 登录询问 - 只显示 actions 中的按钮
+      if (response?.type === 'response4_ask_login' && response?.actions) {
         const lastMsg = botMessages[botMessages.length - 1];
         if (lastMsg) {
+          // 直接使用 actions 作为 chips，不要再添加其他按钮
+          lastMsg.chips = response.actions.map((a) => ({
+            label: a.label,
+            icon: a.icon || '',
+            action: a.action,
+            path: a.path,
+          }));
+          // 清除 actions 避免重复渲染
+          lastMsg.actions = null;
+        }
+      }
+
+      // 🔥 5. Response4.1 其他功能 - 功能按钮
+      if (response?.type === 'response4_1_other_features' && response?.features) {
+        const lastMsg = botMessages[botMessages.length - 1];
+        if (lastMsg) {
+          lastMsg.chips = response.features.map((f) => ({
+            label: f.label,
+            icon: f.icon || '',
+            action: f.action,
+            path: f.path,
+          }));
+        }
+      }
+
+      // 🔥 6. Response4.1 重新选择资产
+      if (response?.type === 'response4_1_restart' && response?.assets) {
+        const lastMsg = botMessages[botMessages.length - 1];
+        if (lastMsg) {
+          lastMsg.chips = response.assets.map((a) => ({
+            label: a.label || a.key,
+            icon: a.icon || '',
+          }));
+        }
+      }
+
+      // 7. Yes/No buttons (旧逻辑 - 排除新的 Response4 类型)
+      const isNewResponse4 = response?.type === 'response4_ask_login' || 
+                             response?.type === 'response4_1_other_features' ||
+                             response?.type === 'response4_1_restart';
+      if (response?.cta && !isResponse2 && response?.type !== 'waiting_user_confirmation' && !isNewResponse4) {
+        const lastMsg = botMessages[botMessages.length - 1];
+        if (lastMsg && !lastMsg.chips) {
           lastMsg.chips = [
             { label: 'Yes', icon: '✓' },
             { label: 'No', icon: '✗' },
@@ -199,10 +297,10 @@ export default function LandingChat_new() {
         }
       }
 
-      // 5. Actions (Response5)
-      if (response?.actions?.length) {
+      // 8. Actions (Response5 - 排除新的 Response4 类型)
+      if (response?.actions?.length && !isNewResponse4) {
         const lastMsg = botMessages[botMessages.length - 1];
-        if (lastMsg) {
+        if (lastMsg && !lastMsg.actions) {
           lastMsg.actions = response.actions;
         }
       }
@@ -233,8 +331,15 @@ export default function LandingChat_new() {
     if (canSend) sendMessage(input);
   };
 
-  const handleSuggestion = (term) => {
-    console.log('[LandingChat] Clicked:', term);
+  const handleSuggestion = (term, action, path) => {
+    console.log('[LandingChat] Clicked:', term, 'Action:', action, 'Path:', path);
+    
+    // 🔥 处理导航操作 - 直接点击带有 navigate 动作的按钮
+    if (action === 'navigate' && path) {
+      console.log('[LandingChat] Direct navigation to:', path);
+      navigate(path);
+      return;
+    }
     
     if (term === 'Continue') {
       sendMessage('continue');
@@ -246,6 +351,38 @@ export default function LandingChat_new() {
     }
     if (term === 'Not Now') {
       sendMessage('no');
+      return;
+    }
+    
+    // 🔥 Response4 登录按钮 - 直接导航
+    if (term === 'Yes, Log In') {
+      console.log('[LandingChat] Yes, Log In clicked - navigating to /login');
+      navigate('/login');
+      return;
+    }
+    if (term === 'No, Thanks') {
+      sendMessage('no');
+      return;
+    }
+    
+    // 🔥 Response4.1 功能按钮 - 直接导航
+    if (term === 'Go to Dashboard') {
+      console.log('[LandingChat] Go to Dashboard clicked - navigating to /dashboard');
+      navigate('/dashboard');
+      return;
+    }
+    if (term === 'View Calendar') {
+      console.log('[LandingChat] View Calendar clicked - navigating to /calendar');
+      navigate('/calendar');
+      return;
+    }
+    if (term === 'Ask about another asset') {
+      sendMessage('another asset');
+      return;
+    }
+    if (term === 'Try AI Chat') {
+      console.log('[LandingChat] Try AI Chat clicked - navigating to /ai-chat');
+      navigate('/ai-chat');
       return;
     }
     sendMessage(term);
@@ -315,7 +452,7 @@ export default function LandingChat_new() {
                   <button
                     key={`${chip.label}-${chipIdx}`}
                     type="button"
-                    onClick={() => handleSuggestion(chip.label)}
+                    onClick={() => handleSuggestion(chip.label, chip.action, chip.path)}
                     className="px-4 py-2 bg-white text-gray-800 rounded-xl border border-gray-200 shadow-sm hover:-translate-y-0.5 hover:shadow-md transition flex items-center gap-2 text-sm font-medium"
                   >
                     {chip.icon && <span className="text-lg">{chip.icon}</span>}
@@ -325,13 +462,14 @@ export default function LandingChat_new() {
               </div>
             )}
 
-            {msg.actions && (
+            {/* 只在没有 chips 时才显示 actions */}
+            {!msg.chips && msg.actions && (
               <div className="mt-3 flex flex-wrap gap-2">
                 {msg.actions.map((a) => (
                   <button
                     key={a.key}
                     type="button"
-                    onClick={() => handleSuggestion(a.key === 'start_profile' ? 'yes' : 'no')}
+                    onClick={() => handleSuggestion(a.label, a.action, a.path)}
                     className="px-4 py-2 bg-blue-50 text-blue-700 rounded-xl border border-blue-200 shadow-sm hover:bg-blue-100 transition text-sm font-medium"
                   >
                     {a.label}

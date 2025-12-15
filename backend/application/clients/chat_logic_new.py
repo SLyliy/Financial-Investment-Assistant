@@ -54,11 +54,29 @@ RESPONSE3_NEWS_TRANSITION_OPTIONS = [
     "Let's now review the news driving this sentiment together.",
 ]
 
-RESPONSE4_INVITE_CHART_MESSAGE = (
-    "These kinds of social dynamics can sometimes indicate periods where price behavior may be influenced "
-    "by perception rather than fundamentals."
-)
-RESPONSE4_INVITE_CHART_CTA = "Would you like to see how this is reflected on the chart?"
+# 🔥 Response4: 询问用户是否要登录
+RESPONSE4_ASK_LOGIN_OPTIONS = [
+    "I hope this overview was helpful! To unlock more personalized insights and save your preferences, you can log in to your account.",
+    "That's a quick look at the current market sentiment. Would you like to log in to access more features and personalized analysis?",
+    "Now you have a clearer picture of the market. Logging in will give you access to more tools and customized content.",
+    "This is just a glimpse of what we offer. Log in to explore deeper insights and track your favorite assets.",
+]
+
+# 🔥 Response4.1: 用户选择否后，询问是否要使用其他功能
+RESPONSE4_1_OTHER_FEATURES_OPTIONS = [
+    "No problem! Would you like to explore other features instead? You can check out the Dashboard for a comprehensive market overview.",
+    "That's okay! Feel free to explore our Dashboard for real-time market data, or ask me about another asset.",
+    "Sure thing! You can still explore our Dashboard to see market trends, or let me know if you'd like to learn about another asset.",
+    "Understood! Would you like to visit the Dashboard for more market insights, or ask about a different topic?",
+]
+
+# 🔥 其他功能选项
+OTHER_FEATURE_CHIPS = [
+    {"key": "dashboard", "label": "Go to Dashboard", "icon": "📊", "action": "navigate", "path": "/dashboard"},
+    {"key": "calendar", "label": "View Calendar", "icon": "📅", "action": "navigate", "path": "/calendar"},
+    {"key": "new_asset", "label": "Ask about another asset", "icon": "🔄", "action": "restart"},
+    {"key": "ai_chat", "label": "Try AI Chat", "icon": "🤖", "action": "navigate", "path": "/ai-chat"},
+]
 
 RESPONSE5_ENCOURAGE_PROFILE_OPTIONS = [
     "Same information can be interpreted differently by different people.\n"
@@ -159,32 +177,59 @@ def _infer_stage_from_history(messages: List[Dict[str, str]]) -> str:
         print(f"[DEBUG] Detected stage: ENCOURAGE_PROFILE")
         return "ENCOURAGE_PROFILE"
 
-    # 3. Invite chart (Response4)
+    # 🔥 3. Response4.1 - 其他功能询问
+    other_features_keywords = [
+        "explore other features",
+        "check out the dashboard",
+        "visit the dashboard",
+        "ask about another asset",
+        "explore our dashboard"
+    ]
+    if any(keyword in last_a for keyword in other_features_keywords):
+        print(f"[DEBUG] Detected stage: OTHER_FEATURES")
+        return "OTHER_FEATURES"
+
+    # 🔥 4. Response4 - 登录询问
+    login_keywords = [
+        "would you like to log in",
+        "log in to your account",
+        "log in to access more features",
+        "logging in will give you access",
+        "log in to explore deeper"
+    ]
+    if any(keyword in last_a for keyword in login_keywords):
+        print(f"[DEBUG] Detected stage: ASK_LOGIN")
+        return "ASK_LOGIN"
+
+    # 5. Invite chart (old Response4 - 可选保留)
     if "reflected on the chart" in last_a or "would you like to see how this is reflected" in last_a:
         print(f"[DEBUG] Detected stage: INVITE_CHART")
         return "INVITE_CHART"
 
-    # 4. 🔥 Response3 - 新闻过渡
+    # 6. 🔥 Response3 - 新闻过渡
     news_keywords = [
         "review the news driving this sentiment",
         "let's quickly review the news together",
         "move to the news section",
         "shall we complete that framework by reviewing",
         "market sentiment appears to be forming",
-        "this score reflects the general market sentiment"
+        "this score reflects the general market sentiment",
+        "browse through the articles",  # 前端 Response3 后添加的跟进消息
+        "click continue when you're ready to proceed"  # 前端 Response3 后添加的跟进消息
     ]
     if any(keyword in last_a for keyword in news_keywords):
         print(f"[DEBUG] Detected stage: TO_NEWS")
         return "TO_NEWS"
 
-    # 5. 🔥 Response2 - Social Context（关键修复）
+    # 7. 🔥 Response2 - Social Context（关键修复）
     # 检查多个可能的标识符
     social_keywords = [
         "social environment around",
         "social media score",
         "safeguard uses a score",
         "safeguard social media score",
-        "looks like today"
+        "looks like today",
+        "continue and see what's happening in the news"  # 前端 Response2 后添加的跟进消息
     ]
     
     # 🔥 新增：检查倒数第二条消息是否是 Response2
@@ -327,6 +372,68 @@ def _build_response3_to_news(asset: Optional[str]) -> Dict[str, Any]:
     return payload
 
 
+# 🔥 Response4: 询问用户是否要登录
+def _build_response4_ask_login(asset: Optional[str]) -> Dict[str, Any]:
+    """
+    构建 Response4：新闻展示后询问用户是否要登录
+    
+    前端会根据 type="response4_ask_login" 显示登录询问和 Yes/No 按钮
+    
+    Args:
+        asset: 当前讨论的资产名称
+        
+    Returns:
+        包含登录询问和操作按钮的响应
+    """
+    msg = random.choice(RESPONSE4_ASK_LOGIN_OPTIONS)
+    
+    payload: Dict[str, Any] = {
+        "success": True,
+        "source": "rule_based_v1",
+        "type": "response4_ask_login",
+        "reply": msg,
+        "cta": "Would you like to log in?",
+        "actions": [
+            {"key": "login", "label": "Yes, Log In", "icon": "✓", "action": "navigate", "path": "/login"},
+            {"key": "skip_login", "label": "No, Thanks", "icon": "✗", "action": "continue"},
+        ],
+    }
+    
+    if asset:
+        payload["asset"] = asset
+    
+    return payload
+
+
+# 🔥 Response4.1: 用户选择不登录后，询问是否要使用其他功能
+def _build_response4_1_other_features(asset: Optional[str]) -> Dict[str, Any]:
+    """
+    构建 Response4.1：用户选择不登录后，提供其他功能选项
+    
+    前端会根据 type="response4_1_other_features" 显示其他功能选项
+    
+    Args:
+        asset: 当前讨论的资产名称
+        
+    Returns:
+        包含其他功能选项的响应
+    """
+    msg = random.choice(RESPONSE4_1_OTHER_FEATURES_OPTIONS)
+    
+    payload: Dict[str, Any] = {
+        "success": True,
+        "source": "rule_based_v1",
+        "type": "response4_1_other_features",
+        "reply": msg,
+        "features": OTHER_FEATURE_CHIPS,
+    }
+    
+    if asset:
+        payload["asset"] = asset
+    
+    return payload
+
+
 def _build_response4_invite_chart(asset: Optional[str]) -> Dict[str, Any]:
     payload: Dict[str, Any] = {
         "success": True,
@@ -417,8 +524,26 @@ def generate_chat_reply_new(messages: List[Dict[str, str]]) -> Optional[Dict[str
             return _build_response1(unclear=True)
         return _build_response1(unclear=False)
 
+    # 🔥 关键修复：在特定阶段优先处理 yes/no 回复，避免被误识别为资产
+    # ASK_LOGIN 阶段的 yes/no 处理
+    if stage == "ASK_LOGIN":
+        if _is_affirm(last_msg):
+            return {
+                "success": True,
+                "source": "rule_based_v1",
+                "type": "response4_navigate_login",
+                "reply": "Great! Redirecting you to the login page...",
+                "action": "navigate",
+                "path": "/login"
+            }
+        if _is_decline(last_msg):
+            print(f"[DEBUG] User declined login, showing other features for asset: {last_asset}")
+            return _build_response4_1_other_features(last_asset)
+        # 如果不是 yes/no，检查是否是资产（继续下面的逻辑）
+
     # 🔥 用户提供了新资产，直接跳转到 Response2
-    if asset:
+    # 但要排除简单的肯定/否定回复被误识别的情况
+    if asset and not _is_affirm(last_msg) and not _is_decline(last_msg):
         return _build_response2(asset)
 
     # 初始阶段
@@ -443,12 +568,67 @@ def generate_chat_reply_new(messages: List[Dict[str, str]]) -> Optional[Dict[str
             "cta": True
         }
 
-    # 🔥 Response3 之后 → Response4
+    # 🔥 Response3 之后 → Response4 (询问登录)
     if stage == "TO_NEWS":
-        print(f"[DEBUG] After Response3, moving to Response4 for asset: {last_asset}")
-        return _build_response4_invite_chart(last_asset)
+        # 用户点击 Continue 或确认后，进入 Response4 询问登录
+        if _normalize(last_msg) in ["continue", "next", "go", "yes", "proceed", "let's go", "okay", "ok"]:
+            print(f"[DEBUG] After Response3, moving to Response4 (ask login) for asset: {last_asset}")
+            return _build_response4_ask_login(last_asset)
+        
+        # 等待用户确认
+        return {
+            "success": True,
+            "source": "rule_based_v1",
+            "type": "waiting_user_confirmation",
+            "reply": "Take your time reviewing the news. When you're ready, let me know!",
+            "cta": True
+        }
 
-    # Response4 - Invite chart
+    # 🔥 ASK_LOGIN 阶段已在上面优先处理，这里只需要重复询问
+    if stage == "ASK_LOGIN":
+        # 其他输入（不是 yes/no），重复询问
+        return _build_response4_ask_login(last_asset)
+
+    # 🔥 Response4.1 - 其他功能选择
+    if stage == "OTHER_FEATURES":
+        lowered = _normalize(last_msg)
+        
+        # 用户选择去 Dashboard
+        if "dashboard" in lowered:
+            return {
+                "success": True,
+                "source": "rule_based_v1",
+                "type": "response4_1_navigate_dashboard",
+                "reply": "Sure! Taking you to the Dashboard for a comprehensive market overview.",
+                "action": "navigate",
+                "path": "/dashboard"
+            }
+        
+        # 用户选择询问其他资产
+        if "another asset" in lowered or "new asset" in lowered or "different" in lowered:
+            return {
+                "success": True,
+                "source": "rule_based_v1",
+                "type": "response4_1_restart",
+                "reply": "Of course! What asset would you like to explore? Try: Gold, Bitcoin, Ethereum, US Stocks, or Indices.",
+                "assets": ASSET_CHIPS
+            }
+        
+        # 用户选择 AI Chat
+        if "ai chat" in lowered or "chat" in lowered:
+            return {
+                "success": True,
+                "source": "rule_based_v1",
+                "type": "response4_1_navigate_ai_chat",
+                "reply": "Great choice! Redirecting you to our AI Chat for more in-depth conversations.",
+                "action": "navigate",
+                "path": "/ai-chat"
+            }
+        
+        # 其他输入，重复显示选项
+        return _build_response4_1_other_features(last_asset)
+
+    # Response4 - Invite chart (保留旧逻辑，可选)
     if stage == "INVITE_CHART":
         if _is_affirm(last_msg):
             return _build_response4_show_chart(last_asset)
