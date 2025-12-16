@@ -19,6 +19,7 @@ import FuturesAnalyze from './pages/Analysis/FuturesAnalyze';
 import TickerAnalyze from './pages/Analysis/TickerAnalyze';
 import CalendarPage from './pages/CalendarPage';
 import Userguide from './pages/Userguide';
+import ProfileSection from './pages/ProfileSection';
 
 function AppShell() {
   const location = useLocation();
@@ -50,6 +51,13 @@ function AppShell() {
               </ProtectedRoute>
             }
           />
+          <Route 
+            path="/profile" 
+            element={
+              <ProtectedRoute>
+                <ProfileSection />
+              </ProtectedRoute>
+          } />
           <Route path="/ai-chat" element={<AIChatOllama />} />
           <Route path="/analysis/ticker" element={<TickerAnalyze />} />
           <Route path="/analysis/futures" element={<FuturesAnalyze />} />
