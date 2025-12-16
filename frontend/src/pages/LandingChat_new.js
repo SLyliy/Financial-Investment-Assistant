@@ -3,6 +3,9 @@ import { useNavigate } from 'react-router-dom';
 import { apiService } from '../services/api';
 import NewsSection from '../components/NewsSection';
 
+// Picture Resource - 图片资源
+import sendBtn from '../picture/send_btn.png';
+
 /* ----------------------------------------
  * Message Bubble
  * -------------------------------------- */
@@ -113,6 +116,8 @@ export default function LandingChat_new() {
       
       console.log('[LandingChat] Backend response:', response);
 
+      const botMessages = [];
+
       const isResponse2 = response?.type === 'response2_asset_overview';
       const isResponse3 = response?.type === 'response3_transition_to_news';
 
@@ -134,12 +139,35 @@ export default function LandingChat_new() {
         });
         
         setShowNews(false);
+
+        // push asset overview as chat bubbles instead of separate cards
+        if (response.social_card?.score) {
+          botMessages.push({
+            role: 'assistant',
+            text: `Social Score: ${response.social_card.score} (${response.social_card.tone}, ${response.social_card.intensity})`,
+          });
+        }
+
+        if (response.social_explanation) {
+          botMessages.push({
+            role: 'assistant',
+            text: response.social_explanation,
+          });
+        }
+
+        if (Array.isArray(response.news) && response.news.length) {
+          const newsItems = response.news.map((n) => `• ${n}`).join('\n');
+          botMessages.push({
+            role: 'assistant',
+            text: `News:\n${newsItems}`,
+          });
+        }
       }
 
       if (isResponse3) {
         console.log('[LandingChat] Response3 detected, showing news');
         setInsight(null);
-        setShowNews(true);
+        setShowNews(false);
         
         if (response.asset) {
           const assetName = response.asset;
@@ -147,6 +175,15 @@ export default function LandingChat_new() {
             symbol: extractSymbol(assetName),
             name: assetName,
             category: getAssetCategory(assetName)
+          });
+        }
+
+        // push news list as chat bubble
+        if (Array.isArray(response.news) && response.news.length) {
+          const newsItems = response.news.map((n) => `• ${n}`).join('\n');
+          botMessages.push({
+            role: 'assistant',
+            text: `News for ${response.asset || 'asset'}:\n${newsItems}`,
           });
         }
       }
@@ -181,8 +218,6 @@ export default function LandingChat_new() {
           navigate(navPath);
         }, 1500);
       }
-
-      const botMessages = [];
 
       // 1. 主要回复文本
       if (response?.reply) {
@@ -407,35 +442,9 @@ export default function LandingChat_new() {
         </p>
       </div>
 
-      {/* Input */}
-      <form
-        onSubmit={handleSubmit}
-        className="w-full max-w-3xl bg-white rounded-2xl shadow-md border border-gray-100 px-4 py-3 flex items-center gap-3"
-      >
-        <input
-          value={input}
-          onChange={(e) => setInput(e.target.value)}
-          placeholder="Try: Gold, Bitcoin, Ethereum..."
-          className="flex-1 outline-none text-gray-800 placeholder:text-gray-400 text-base"
-        />
-        <button
-          type="submit"
-          disabled={!canSend}
-          className={`h-11 w-11 rounded-full flex items-center justify-center border-2 border-blue-500 text-blue-600 hover:bg-blue-50 transition ${
-            !canSend ? 'opacity-50 cursor-not-allowed' : ''
-          }`}
-        >
-          {loading ? (
-            <div className="h-5 w-5 border-2 border-blue-500 border-t-transparent rounded-full animate-spin" />
-          ) : (
-            <span className="text-xl font-bold">→</span>
-          )}
-        </button>
-      </form>
-
       {/* Chat */}
       <div
-        className="w-full max-w-3xl bg-gray-50 border border-gray-200 rounded-2xl h-[400px] p-4 overflow-y-auto"
+        className="w-full max-w-4xl bg-gray-50 border border-gray-200 rounded-2xl h-[400px] p-4 overflow-y-auto"
         ref={scrollRef}
       >
         {messages.length === 0 && (
@@ -447,13 +456,13 @@ export default function LandingChat_new() {
         {messages.map((msg, idx) => (
           <MessageBubble key={`${msg.role}-${idx}`} role={msg.role} text={msg.text}>
             {msg.chips && (
-              <div className="mt-3 flex flex-wrap gap-2">
+              <div className="mt-3 flex flex-nowrap gap-2 overflow-x-auto">
                 {msg.chips.map((chip, chipIdx) => (
                   <button
                     key={`${chip.label}-${chipIdx}`}
                     type="button"
                     onClick={() => handleSuggestion(chip.label, chip.action, chip.path)}
-                    className="px-4 py-2 bg-white text-gray-800 rounded-xl border border-gray-200 shadow-sm hover:-translate-y-0.5 hover:shadow-md transition flex items-center gap-2 text-sm font-medium"
+                    className="px-4 py-2 bg-white text-gray-800 rounded-xl border border-gray-200 shadow-sm hover:-translate-y-0.5 hover:shadow-md transition flex items-center gap-2 text-sm font-medium whitespace-nowrap"
                   >
                     {chip.icon && <span className="text-lg">{chip.icon}</span>}
                     <span>{chip.label}</span>
@@ -487,70 +496,31 @@ export default function LandingChat_new() {
         )}
       </div>
 
-      {/* Insight Card (Response2) */}
-      {insight && !showNews && (
-        <div className="w-full max-w-3xl space-y-4">
-          <div className="bg-white border border-gray-200 rounded-2xl shadow-sm p-6">
-            <div className="flex items-center justify-between mb-4">
-              <div>
-                <div className="text-sm text-gray-500 mb-1">Social Score</div>
-                <div className="text-4xl font-bold text-gray-900">
-                  {insight.social_card?.score}
-                </div>
-              </div>
-              <div className="text-right">
-                <div className="text-lg font-semibold text-gray-900 mb-1">
-                  {insight.social_card?.asset}
-                </div>
-                <div className="text-sm text-gray-600">
-                  <span className="inline-block px-2 py-1 bg-green-100 text-green-700 rounded mr-2">
-                    {insight.social_card?.tone}
-                  </span>
-                  <span className="inline-block px-2 py-1 bg-blue-100 text-blue-700 rounded">
-                    {insight.social_card?.intensity}
-                  </span>
-                </div>
-              </div>
-            </div>
-            <div className="text-sm text-gray-700 leading-relaxed">
-              {insight.social_explanation}
-            </div>
-          </div>
-
-          <div className="bg-white border border-gray-200 rounded-2xl shadow-sm p-6">
-            <div className="text-sm text-gray-600 mb-3">{insight.news_intro}</div>
-            <ul className="space-y-2">
-              {insight.news.map((item, i) => (
-                <li key={i} className="text-gray-800 text-sm border-l-2 border-blue-500 pl-3 py-1">
-                  {item}
-                </li>
-              ))}
-            </ul>
-          </div>
-        </div>
-      )}
-
-      {/* 🔥 News Section (Response3) */}
-      {showNews && selectedAsset && (
-        <div className="w-full max-w-3xl bg-white border border-gray-200 rounded-2xl shadow-sm overflow-hidden">
-          <div className="bg-gradient-to-r from-blue-500 to-blue-600 text-white px-6 py-4">
-            <h2 className="text-xl font-semibold mb-1">
-              News for {selectedAsset.name}
-            </h2>
-            <p className="text-sm text-blue-100">
-              Real-time market news and sentiment analysis
-            </p>
-          </div>
-          <div className="p-6">
-            <NewsSection
-              coin={selectedAsset}
-              preferredCoins={[selectedAsset.symbol]}
-              isStock={selectedAsset.category === 'stock'}
-              isForex={selectedAsset.category === 'forex'}
-            />
-          </div>
-        </div>
-      )}
+      {/* Input */}
+      <form
+        onSubmit={handleSubmit}
+        className="w-full max-w-4xl bg-white rounded-2xl shadow-md border border-gray-100 px-4 py-3 flex items-center gap-3 h-14"
+      >
+        <input
+          value={input}
+          onChange={(e) => setInput(e.target.value)}
+          placeholder="Try: Gold, Bitcoin, Ethereum..."
+          className="flex-1 h-full outline-none text-gray-800 placeholder:text-gray-400 text-base"
+        />
+        <button
+          type="submit"
+          disabled={!canSend}
+          className={`h-full w-14 bg-transparent flex items-center justify-center flex-shrink-0 transition ${
+            !canSend ? 'opacity-50 cursor-not-allowed' : ''
+          }`}
+        >
+          {loading ? (
+            <div className="h-5 w-5 border-2 border-blue-500 border-t-transparent rounded-full animate-spin" />
+          ) : (
+            <img src={sendBtn} alt="Send" className="h-6 w-6 object-contain" />
+          )}
+        </button>
+      </form>
     </div>
   );
 }
