@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import { motion } from 'framer-motion';
-import { FaChartLine, FaStar, FaGlobe, FaChevronDown } from 'react-icons/fa';
+import { FaChartLine, FaStar, FaGlobe, FaChevronDown, FaLock } from 'react-icons/fa';
 import { useAuth } from '../context/AuthContext';
 import PreferenceTable from '../components/PreferenceTable';
 import SentimentAnalysisNoCoin from '../components/SentimentAnalysisNoCoin';
@@ -337,7 +337,79 @@ const Dashboard = () => {
                   <div className="w-full">
                     <SentimentAnalysisNoCoin assetGroups={groupedAssetsByCategory} />
                   </div>
+
+                  {/* Row 5: Chart Patterns (Locked / Coming Soon) */}
+                  <div className="w-full">
+                    <div className="bg-card border border-border rounded-xl overflow-hidden">
+                      <div className="relative h-[260px] md:h-[300px]">
+                        {/* Blurred fake chart background */}
+                        <div className="absolute inset-0 opacity-90 blur-[1px] pointer-events-none">
+                          <svg
+                            viewBox="0 0 400 200"
+                            className="w-full h-full text-muted-foreground/70"
+                            preserveAspectRatio="none"
+                          >
+                            <defs>
+                              <linearGradient id="chartPatternGradient" x1="0" x2="1" y1="0" y2="0">
+                                <stop offset="0%" stopColor="currentColor" stopOpacity="0.1" />
+                                <stop offset="100%" stopColor="currentColor" stopOpacity="0.4" />
+                              </linearGradient>
+                            </defs>
+
+                            {/* light horizontal grid lines */}
+                            <g stroke="currentColor" strokeWidth="0.5" opacity="0.15">
+                              <line x1="0" y1="40" x2="400" y2="40" />
+                              <line x1="0" y1="80" x2="400" y2="80" />
+                              <line x1="0" y1="120" x2="400" y2="120" />
+                              <line x1="0" y1="160" x2="400" y2="160" />
+                            </g>
+
+                            {/* simple fake line chart path */}
+                            <polyline
+                              fill="none"
+                              stroke="url(#chartPatternGradient)"
+                              strokeWidth="2"
+                              points="
+                                0,150
+                                40,140
+                                80,155
+                                120,110
+                                160,125
+                                200,90
+                                240,115
+                                280,80
+                                320,100
+                                360,60
+                                400,80
+                              "
+                            />
+                          </svg>
+                        </div>
+
+                        {/* dark overlay to make text readable */}
+                        <div className="absolute inset-0 bg-background/30" />
+
+                        {/* Lock + explanation text */}
+                        <div className="relative z-10 flex h-full flex-col items-center justify-center px-6 text-center">
+                          <div className="mb-3 flex items-center gap-2">
+                            <div className="flex h-9 w-9 items-center justify-center rounded-full bg-muted/60 border border-border/70">
+                              <FaLock className="text-muted-foreground" />
+                            </div>
+                            <span className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+                              Chart patterns
+                            </span>
+                          </div>
+
+                          <p className="text-sm font-medium text-foreground">
+                            Upgrade for chart pattern insights.
+                          </p>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+
                 </div>
+                
 
                 {/* Right Side - Preference Table Fixed (20%) */}
                 <div className="flex-shrink-0" style={{ width: '25%' }}>
