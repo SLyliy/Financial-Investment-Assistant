@@ -204,6 +204,10 @@ const Navbar = () => {
                       <FaCog className="text-base" />
                       <span>Preferences</span>
                     </DropdownMenuItem>
+                    <DropdownMenuItem onClick={() => navigate('/profile')}>
+                      <FaUser className="text-base" />
+                      <span>Profile</span>
+                    </DropdownMenuItem>
                     <DropdownMenuItem onClick={() => navigate('/pricing')}>
                       <FaCreditCard className="text-base" />
                       <span>Pricing</span>
