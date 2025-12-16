@@ -1,8 +1,49 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import { useNavigate, Link } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import QuestionCard from '../components/QuestionCard';
 import { apiService } from '../services/api';
+import RiskAwarenessBadge from '../components/RiskAwarenessBadge';
+import { computeRiskAwareness, RiskAwarenessLevel } from '../lib/riskAwareness';
+
+const QUESTION_OUTCOME_MAP = {
+  1: ["YELLOW", "YELLOW", "GREEN", "GREEN"],
+  2: ["GREEN", "GREEN", "GREEN", "RED", "RED"],
+  3: ["GREEN", "YELLOW", "YELLOW", "RED"],
+  4: ["RED", "YELLOW", "YELLOW", "GREEN", "GREEN"],
+  5: ["GREEN", "YELLOW", "GREEN", "RED"],
+  6: ["RED", "YELLOW", "YELLOW", "YELLOW", "GREEN"],
+  7: ["GREEN", "YELLOW", "RED", "YELLOW", "RED"],
+  8: ["RED", "RED", "GREEN", "GREEN"],
+  11: ["GREEN", "GREEN", "YELLOW", "RED", "RED"],
+  12: ["RED", "RED", "YELLOW", "GREEN", "GREEN"],
+};
+
+const PSYCHOLOGICAL_QUESTION_IDS = [1, 2, 3, 4, 5, 6, 7, 8, 11, 12];
+
+const deriveOutcomeForQuestion = (question, answer) => {
+  if (!question || typeof answer === 'undefined' || answer === null) return null;
+  const mapping = QUESTION_OUTCOME_MAP[question.id];
+  if (!mapping) return null;
+
+  const toOutcome = (opt) => {
+    const idx = question.options.findIndex(o => o === opt);
+    return mapping[idx] || null;
+  };
+
+  if (Array.isArray(answer)) {
+    const selections = answer.map(toOutcome).filter(Boolean);
+    if (!selections.length) return null;
+    const hasGreen = selections.includes("GREEN");
+    const hasRed = selections.includes("RED");
+    if (hasGreen && hasRed) return "YELLOW";
+    if (hasRed) return "RED";
+    if (hasGreen) return "GREEN";
+    return "YELLOW";
+  }
+
+  return toOutcome(answer);
+};
 
 const Preferences = () => {
   const navigate = useNavigate();
@@ -107,14 +148,38 @@ const Preferences = () => {
       category: "emotional_reaction"
     },
     {
-      id: 9,
-      question: "Which of the following best describes your investment style?",
+      id: 11,
+      question: "I often follow my instincts",
       options: [
-        "I avoid taking risks",
-        "I can handle some risk, but nothing extreme",
-        "I'm drawn to high-risk, high-reward opportunities",
-        "I often follow my instincts",
-        "I plan and execute with discipline"
+        "Strongly disagree",
+        "Disagree",
+        "Neutral",
+        "Agree",
+        "Strongly agree"
+      ],
+      category: "behavioral_likert",
+      multiple: false
+    },
+    {
+      id: 12,
+      question: "I plan and execute with discipline",
+      options: [
+        "Strongly disagree ",
+        "Disagree ",
+        "Neutral ",
+        "Agree ",
+        "Strongly agree "
+      ],
+      category: "behavioral_likert",
+      multiple: false
+    },
+    {
+      id: 9,
+      question: "Which option best reflects how you approach investing in general?",
+      options: [
+        "Low risk-inclined",
+        "Moderate risk-inclined",
+        "High risk-inclined"
       ],
       category: "investment_personality"
     },
@@ -147,74 +212,6 @@ const Preferences = () => {
     if (currentQuestionIndex > 0) {
       setCurrentQuestionIndex(prev => prev - 1);
     }
-  };
-
-  const calculateScores = (answers) => {
-    // Step 1: Define risk score mapping for each question option
-    const riskScoreMap = {
-      1: [1, 2, 3, 4], // Knowledge
-      2: [1, 2, 2, 3, 3], // Motivation
-      3: [1, 2, 3, 4], // Income
-      4: [1, 2, 3, 4, 5], // Duration
-      5: [1, 2, 3, 4], // Risk meaning
-      6: [1, 2, 3, 2, 4], // Stress response (nuanced)
-      7: [4, 3, 2, 3, 2], // Decision
-      8: [1, 1, 3, 4], // Market reaction
-      9: [1, 2, 4, 3, 3], // Style
-    };
-    // Step 2: Define adjusted weights for key questions
-    const weights = {
-      1: 1.5,  // Knowledge
-      2: 0.75, // Motivation (adjusted)
-      3: 1,    // Income
-      4: 1.5,  // Duration
-      5: 1,    // Risk meaning
-      6: 1.25, // Stress response (adjusted)
-      7: 0.75, // Decision style (adjusted)
-      8: 2,    // Market reaction
-      9: 1,    // Style
-    };
-    // Step 3: Define risk profiles in a data structure
-    const riskProfiles = [
-      { label: "Defensive: \"I care most about protecting what I have.\"", min: 1, max: 1.8, description: "You prefer stability and capital protection - even if that means your returns are small. Crypto's ups and downs can be stressful, so safety is your priority." },
-      { label: "Conservative: \"Slow and steady wins the race.\"", min: 1.81, max: 2.4, description: "You're open to investing in crypto, but want to avoid surprises. You value control, consistency, and making informed decisions - even if growth is limited." },
-      { label: "Moderate: \"Growth is important, but I still want a safety net.\"", min: 2.41, max: 2.9, description: "You're okay with some risk, especially if there's a balance between protection and opportunity. You're likely to do your research and stay calm in uncertain markets." },
-      { label: "Balanced: \"I expect ups and downs - as long as it grows overall.\"", min: 2.91, max: 3.4, description: "You understand that volatility is part of crypto, and you can ride it out. You want meaningful growth, but you're still mindful about managing risk." },
-      { label: "Growth: \"I'm in this for strong long-term growth.\"", min: 3.41, max: 5, description: "You accept short-term volatility as the price of long-term gains. You're growth-focused, curious, and able to stay calm through market noise." }
-    ];
-    let totalScore = 0;
-    let totalWeight = 0;
-    Object.entries(answers).forEach(([questionId, answer]) => {
-      const qid = parseInt(questionId);
-      if (qid < 1 || qid > 9) return;
-      const question = questions.find(q => q.id === qid);
-      if (!question || !answer) return; // Edge case: skip unanswered
-      const weight = weights[qid] || 1;
-      let score = 1; // Default score
-      const idx = question.options.findIndex(o => Array.isArray(answer) ? answer.includes(o) : o === answer);
-      // Step 4: Edge case protection
-      if (idx !== -1 && riskScoreMap[qid] && riskScoreMap[qid][idx]) {
-        if (Array.isArray(answer)) {
-          const optionScores = answer.map(opt => {
-            const optIdx = question.options.findIndex(o => o === opt);
-            return riskScoreMap[qid][optIdx] || 1;
-          });
-          score = optionScores.reduce((a, b) => a + b, 0) / optionScores.length;
-        } else {
-          score = riskScoreMap[qid][idx];
-        }
-      }
-      totalScore += score * weight;
-      totalWeight += weight;
-    });
-    const avgScore = totalWeight > 0 ? totalScore / totalWeight : 1;
-    // Step 5: Find the matching profile
-    const profile = riskProfiles.find(p => avgScore >= p.min && avgScore <= p.max) || riskProfiles[0];
-    return {
-      avgScore: avgScore.toFixed(2),
-      riskProfile: profile.label,
-      riskProfileDescription: profile.description
-    };
   };
 
   useEffect(() => {
@@ -316,11 +313,18 @@ const Preferences = () => {
 
     let finalAnswers = { ...answers };
 
-    // Always recalculate scores from current answers before saving
-    const scores = calculateScores(finalAnswers || {});
     const preferences = {
       answers: finalAnswers || {},
-      scores: scores || {},
+      primaryRiskProfile: primaryRiskProfile || null,
+      riskAwareness: awarenessReady
+        ? {
+            level: awarenessLevel,
+            greenCount,
+            redCount,
+            questionOutcomes,
+            discrepancyFlag: hasDiscrepancy,
+          }
+        : null,
       completed: true,
       completedAt: new Date().toISOString()
     };
@@ -337,6 +341,60 @@ const Preferences = () => {
   const currentQuestion = questions[currentQuestionIndex];
   const isLastQuestion = currentQuestionIndex === questions.length - 1;
   const hasAnsweredCurrent = answers[currentQuestion.id];
+  const isPrimaryRiskQuestion = currentQuestion?.id === 9;
+  const sectionTitle = isPrimaryRiskQuestion ? "Primary Risk Profile" : "Behavioral Questions";
+  const sectionHelper = isPrimaryRiskQuestion
+    ? "Single-choice selection for your primary profile."
+    : "Behavioral prompts to understand your approach.";
+
+  const {
+    questionOutcomes,
+    greenCount,
+    redCount,
+    awarenessLevel,
+    awarenessReady
+  } = useMemo(() => {
+    const outcomes = {};
+    const allAnswered = PSYCHOLOGICAL_QUESTION_IDS.every(id => {
+      const value = answers[id];
+      return Array.isArray(value) ? value.length > 0 : !!value;
+    });
+
+    if (!allAnswered) {
+      return {
+        questionOutcomes: outcomes,
+        greenCount: 0,
+        redCount: 0,
+        awarenessLevel: null,
+        awarenessReady: false,
+      };
+    }
+
+    let greens = 0;
+    let reds = 0;
+    PSYCHOLOGICAL_QUESTION_IDS.forEach(id => {
+      const question = questions.find(q => q.id === id);
+      const outcome = deriveOutcomeForQuestion(question, answers[id]);
+      if (outcome) {
+        outcomes[id] = outcome;
+        if (outcome === "GREEN") greens += 1;
+        if (outcome === "RED") reds += 1;
+      }
+    });
+
+    const level = computeRiskAwareness(greens, reds);
+
+    return {
+      questionOutcomes: outcomes,
+      greenCount: greens,
+      redCount: reds,
+      awarenessLevel: level,
+      awarenessReady: true,
+    };
+  }, [answers, questions]);
+
+  const primaryRiskProfile = answers[9];
+  const hasDiscrepancy = primaryRiskProfile === "Low risk-inclined" && awarenessLevel === RiskAwarenessLevel.HIGH_AWARENESS;
 
   // Special validation for the asset preference question
   const isValidAssetSelection = () => {
@@ -358,6 +416,22 @@ const Preferences = () => {
 
   return (
     <div className="min-h-screen bg-background py-8 px-4 flex flex-col items-center justify-center mt-10">
+      {awarenessReady && awarenessLevel && (
+        <div className="w-full max-w-3xl mb-8 bg-card/80 border border-border rounded-xl p-4 shadow-sm">
+          <div className="flex flex-col gap-2">
+            {/* Informational-only awareness badge (computed from answers) */}
+            <RiskAwarenessBadge level={awarenessLevel} greenCount={greenCount} redCount={redCount} />
+            <p className="text-sm text-muted-foreground">
+              Informational awareness only · Derived from your responses · Does not affect your selected risk profile
+            </p>
+            {hasDiscrepancy && (
+              <div className="mt-2 rounded-md border border-border/60 bg-muted/40 px-3 py-2 text-sm text-muted-foreground">
+                There may be differences between your selected risk approach and some of your responses. This information is provided for awareness purposes only.
+              </div>
+            )}
+          </div>
+        </div>
+      )}
       <div className="text-center mb-12 max-w-2xl">
         <h1 className="text-4xl md:text-5xl font-bold mb-4 bg-clip-text text-primary">
           Investment Profile Assessment
@@ -368,6 +442,12 @@ const Preferences = () => {
             : "Help us understand your investment style to provide personalized recommendations"
           }
         </p>
+        {awarenessReady && awarenessLevel && (
+          <div className="mb-6">
+            {/* Informational-only awareness; does not alter primary risk profile */}
+            <RiskAwarenessBadge level={awarenessLevel} greenCount={greenCount} redCount={redCount} />
+          </div>
+        )}
         {isEditing && (
           <div className="bg-gradient-to-br from-primary/10 to-purple-600/10 border border-primary/30 rounded-xl p-4 mb-8">
             <span className="text-primary font-semibold text-sm block">
@@ -394,6 +474,12 @@ const Preferences = () => {
       </div>
 
       <div className="w-full max-w-3xl mb-12">
+        <div className="mb-4 text-center">
+          <h2 className="text-lg font-semibold text-foreground">{sectionTitle}</h2>
+          <p className="text-sm text-muted-foreground">
+            {sectionHelper}
+          </p>
+        </div>
         <QuestionCard
           question={currentQuestion}
           onAnswer={handleAnswer}
