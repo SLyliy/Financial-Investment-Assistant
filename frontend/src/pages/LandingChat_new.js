@@ -1,14 +1,14 @@
 import React, { useMemo, useRef, useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { apiService } from '../services/api';
-import NewsSection from '../components/NewsSection';
+
 import { FaBitcoin, FaRobot } from 'react-icons/fa';
 
 // Picture Resource - 图片资源
 import sendBtn from '../picture/send_btn.png';
 
 // ✅ Memoized NewsSection (reduce unnecessary rerenders / flicker)
-const MemoNewsSection = React.memo(NewsSection);
+
 
 /* ----------------------------------------
  * Message Bubble
@@ -165,7 +165,6 @@ export default function LandingChat_new() {
   const scrollRef = useRef(null);
 
   const [selectedAsset, setSelectedAsset] = useState(null);
-  const [showNews, setShowNews] = useState(false);
 
   const canSend = useMemo(() => input.trim().length > 0 && !loading, [input, loading]);
 
@@ -178,7 +177,7 @@ export default function LandingChat_new() {
   // 🔥 自动滚动
   useEffect(() => {
     scrollToBottom();
-  }, [messages, insight, showNews]);
+  }, [messages, insight]);
 
   // 🔥 辅助函数：从资产名称提取符号
   const extractSymbol = (assetName) => {
@@ -231,7 +230,6 @@ export default function LandingChat_new() {
     const isContinueCommand = content.toLowerCase() === 'continue';
     if (!isContinueCommand) {
       setInsight(null);
-      setShowNews(false);
     }
 
     try {
@@ -273,8 +271,6 @@ export default function LandingChat_new() {
           category: getAssetCategory(assetName),
         });
 
-        setShowNews(false);
-
         if (response.social_card) {
           botMessages.push({
             role: 'assistant',
@@ -293,9 +289,8 @@ export default function LandingChat_new() {
       }
 
       if (isResponse3) {
-        console.log('[LandingChat] Response3 detected, showing news');
+        console.log('[LandingChat] Response3 detected, showing news in chat');
         setInsight(null);
-        setShowNews(true);
 
         if (response.asset) {
           const assetName = response.asset;
@@ -345,6 +340,15 @@ export default function LandingChat_new() {
         });
       }
 
+      if (isResponse3 && Array.isArray(response.news) && response.news.length) {
+        const topNews = response.news.slice(0, 3);
+        botMessages.push({
+          role: 'assistant',
+          text: 'Latest news:',
+          newsItems: topNews,
+        });
+      }
+
       // 2. Asset chips (Response1.1)
       if (response?.type === 'response1_1_select_asset' && response?.assets) {
         const lastMsg = botMessages[botMessages.length - 1];
@@ -378,7 +382,7 @@ export default function LandingChat_new() {
       if (isResponse3) {
         botMessages.push({
           role: 'assistant',
-          text: "Feel free to browse through the articles. Click Continue when you're ready to proceed.",
+          text: "Feel free to review the headlines above. Click Continue when you're ready to proceed.",
           chips: [{ label: 'Continue', icon: '→' }],
         });
       }
@@ -562,40 +566,6 @@ export default function LandingChat_new() {
               Hello! How can I assist you today?
             </div>
 
-            {/* Assistant intro card 1 */}
-            <div className="w-full max-w-4xl mb-5">
-              <div
-                className={
-                  'rounded-[28px] border border-white/10 bg-gradient-to-br from-[#2d4a9e] via-[#1e2a5e] to-[#0f1629] ' +
-                  'shadow-[0_30px_80px_rgba(0,0,0,0.55)] p-7 flex gap-4 items-center'
-                }
-              >
-                <div className="w-14 h-14 rounded-[20px] bg-white/15 border border-white/20 flex items-center justify-center backdrop-blur flex-shrink-0">
-                  <span className="text-white text-xl font-semibold">AI</span>
-                </div>
-                <div className="text-white/95 text-lg leading-snug">
-                  I can provide insights into market risks, probabilities, and financial scenarios.
-                </div>
-              </div>
-            </div>
-
-            {/* Assistant intro card 2 */}
-            <div className="w-full max-w-4xl mb-10">
-              <div
-                className={
-                  'rounded-[28px] border border-white/10 bg-gradient-to-br from-[#1a2332] via-[#141821] to-[#0a0c12] ' +
-                  'shadow-[0_30px_80px_rgba(0,0,0,0.55)] p-7 flex gap-4 items-center'
-                }
-              >
-                <div className="w-14 h-14 rounded-[20px] bg-white/15 border border-white/20 flex items-center justify-center backdrop-blur flex-shrink-0">
-                  <span className="text-white text-xl font-semibold">AI</span>
-                </div>
-                <div className="text-white/95 text-lg leading-snug">
-                  I can show you news, social sentiment, and price charts tailored to your risk profile.
-                </div>
-              </div>
-            </div>
-
             {/* Search bar */}
             <form
               onSubmit={handleSubmit}
@@ -639,8 +609,8 @@ export default function LandingChat_new() {
         ) : (
           /* -------------- Chat state (web) -------------- */
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-stretch">
-            {/* Left: Chat column */}
-            <div className={`${showNews ? 'lg:col-span-6' : 'lg:col-span-12'}`}>
+            {/* Chat column */}
+            <div className="lg:col-span-12">
               {/* Chat card */}
               <div
                 className="rounded-[30px] border border-white/10 bg-white/[0.06] backdrop-blur shadow-[0_28px_80px_rgba(0,0,0,0.55)] overflow-hidden flex flex-col"
@@ -670,6 +640,37 @@ export default function LandingChat_new() {
                           <div className="mt-1">
                             <SentimentCard card={msg.social_card} />
                           </div>
+                        )}
+                        {Array.isArray(msg.newsItems) && msg.newsItems.length > 0 && (
+                          <ul className="mt-3 space-y-2 text-sm">
+                            {msg.newsItems.slice(0, 3).map((item, i) => {
+                              const title =
+                                typeof item === 'string' ? item : item?.title || item?.headline || 'Untitled';
+                              const url = typeof item === 'string' ? null : item?.url;
+                              const source = typeof item === 'string' ? null : item?.source;
+
+                              return (
+                                <li key={`${idx}-news-${i}`} className="flex gap-2">
+                                  <span className="text-white/80">•</span>
+                                  <div className="min-w-0">
+                                    {url ? (
+                                      <a
+                                        href={url}
+                                        target="_blank"
+                                        rel="noopener noreferrer"
+                                        className="text-white underline underline-offset-4 decoration-white/40 hover:decoration-white/80"
+                                      >
+                                        {title}
+                                      </a>
+                                    ) : (
+                                      <span className="text-white">{title}</span>
+                                    )}
+                                    {source && <span className="text-white/70">{` (${source})`}</span>}
+                                  </div>
+                                </li>
+                              );
+                            })}
+                          </ul>
                         )}
                         {msg.chips && (
                           <div className="mt-4 flex flex-nowrap gap-2 overflow-x-auto pb-1">
@@ -742,32 +743,7 @@ export default function LandingChat_new() {
               </div>
             </div>
 
-            {/* Right: News column (only when showNews=true) */}
-            {showNews && (
-              <div className="lg:col-span-6">
-                <div
-                  className="rounded-[30px] border border-white/10 bg-white/[0.06] backdrop-blur shadow-[0_28px_80px_rgba(0,0,0,0.55)] overflow-hidden flex flex-col"
-                  style={panelStyle}
-                >
-                  <div className="px-6 py-5 border-b border-white/10 flex items-center justify-between">
-                    <div className="text-white font-semibold">News</div>
-                    {selectedAsset?.name && <div className="text-white/60 text-sm">{selectedAsset.name}</div>}
-                  </div>
 
-                  {/* ✅ News scroll area aligned with chat */}
-                  <div className="p-4 flex-1 min-h-0">
-                    <div className="h-full overflow-y-auto pr-2" style={{ scrollbarGutter: 'stable' }}>
-                      <MemoNewsSection
-                        coin={selectedAsset}
-                        isStock={selectedAsset?.category === 'stock'}
-                        isForex={selectedAsset?.category === 'forex'}
-                        visible={showNews}
-                      />
-                    </div>
-                  </div>
-                </div>
-              </div>
-            )}
           </div>
         )}
       </div>

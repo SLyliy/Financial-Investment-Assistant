@@ -490,6 +490,58 @@ def _compute_sentiment_stats_from_feed(asset: str, feed_items: List[Dict[str, An
     }
 
 
+def _extract_recent_news(asset: str, limit: int = 3) -> List[Dict[str, Any]]:
+    """
+    Return up to `limit` most recent news items for the given asset from mock NEWS_SENTIMENT feeds.
+    """
+    asset_symbol = _asset_to_ticker(asset)
+    if not asset_symbol or limit <= 0:
+        return []
+
+    best_items: List[Dict[str, Any]] = []
+
+    for market in ("crypto", "forex", "stocks"):
+        feed_items = _load_news_sentiment_feed(market)
+        matched: List[Dict[str, Any]] = []
+
+        for item in feed_items:
+            ticker_sentiments = item.get("ticker_sentiments") or item.get("ticker_sentiment") or []
+            if not isinstance(ticker_sentiments, list):
+                continue
+
+            found = False
+            for ts in ticker_sentiments:
+                if not isinstance(ts, dict):
+                    continue
+                ticker = (ts.get("ticker") or "").upper()
+                if ticker.startswith("CRYPTO:") or ticker.startswith("FOREX:"):
+                    ticker = ticker.split(":", 1)[1]
+                if ticker == asset_symbol:
+                    found = True
+                    break
+
+            if not found:
+                continue
+
+            time_published = item.get("time_published") or ""
+            matched.append(
+                {
+                    "title": item.get("title"),
+                    "url": item.get("url"),
+                    "source": item.get("source"),
+                    "time_published": time_published,
+                }
+            )
+
+        matched.sort(key=lambda x: x.get("time_published") or "", reverse=True)
+        matched = matched[:limit]
+
+        if len(matched) > len(best_items):
+            best_items = matched
+
+    return best_items[:limit]
+
+
 def _social_card(asset: str) -> Dict[str, Any]:
     best_stats: Optional[Dict[str, Any]] = None
     best_articles = -1
@@ -559,7 +611,7 @@ def _build_response3_to_news(asset: Optional[str]) -> Dict[str, Any]:
     """
     构建 Response3：从 Social Context 过渡到新闻展示
     
-    前端会根据 type="response3_transition_to_news" 触发 NewsSection 组件显示
+    前端会根据 type="response3_transition_to_news" 展示新闻（对话气泡）
     
     Args:
         asset: 当前讨论的资产名称（例如 "Bitcoin", "Gold"）
@@ -585,6 +637,8 @@ def _build_response3_to_news(asset: Optional[str]) -> Dict[str, Any]:
     # 传递资产信息给前端
     if asset:
         payload["asset"] = asset
+        payload["news"] = _extract_recent_news(asset, limit=3)
+        payload["news_limit"] = 3
     
     return payload
 
