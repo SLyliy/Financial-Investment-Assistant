@@ -1,5 +1,8 @@
 import random
 import re
+import json
+from functools import lru_cache
+from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 # ----------------------------------------
@@ -309,16 +312,232 @@ def _build_response1(unclear: bool) -> Dict[str, Any]:
     return payload
 
 
-def _mock_social_card(asset: str) -> Dict[str, Any]:
-    return {"asset": asset, "score": 68, "tone": "Positive", "intensity": "High"}
+_POSITIVE_THRESHOLD = 0.15
+_NEGATIVE_THRESHOLD = -0.15
 
 
-def _mock_news(asset: str) -> List[str]:
-    return [
-        f"{asset} sees strong institutional inflows today",
-        "ETF activity pushes sentiment higher",
-        "Market uncertainty drives volatility across the sector",
-    ]
+_ASSET_LABEL_TO_TICKER = {
+    "bitcoin": "BTC",
+    "ethereum": "ETH",
+    # Use a representative mega-cap for the broad "US Stocks" chip.
+    "us stocks": "GOOGL",
+    # Best-effort; depends on what exists in the mock feed.
+    "indices": "SPY",
+    "gold": "XAUUSD",
+}
+
+
+def _asset_to_ticker(asset: str) -> str:
+    raw = (asset or "").strip()
+    if not raw:
+        return ""
+
+    lowered = raw.lower().strip()
+    mapped = _ASSET_LABEL_TO_TICKER.get(lowered)
+    if mapped:
+        return mapped.upper()
+
+    # Handle patterns like "X:00USD" or "CRYPTO:BTC".
+    upper = raw.upper().strip()
+    if ":" in upper:
+        prefix, value = upper.split(":", 1)
+        if prefix in {"X", "C", "CRYPTO", "FOREX"} and value:
+            return value.strip()
+
+    # Handle patterns like "Bitcoin (BTC)".
+    match = re.search(r"\(([A-Z0-9]{2,10})\)", upper)
+    if match:
+        return match.group(1)
+
+    return upper
+
+
+def _classify_sentiment(score: float) -> str:
+    if score > _POSITIVE_THRESHOLD:
+        return "positive"
+    if score < _NEGATIVE_THRESHOLD:
+        return "negative"
+    return "neutral"
+
+
+def _classify_intensity(article_count: int) -> str:
+    if article_count >= 50:
+        return "High"
+    if article_count >= 20:
+        return "Medium"
+    return "Low"
+
+
+def _format_label(label: str) -> str:
+    lowered = (label or "").strip().lower()
+    if not lowered:
+        return "Neutral"
+    return lowered.capitalize()
+
+
+def _trend_icon(trend: str) -> str:
+    normalized = (trend or "").strip().lower()
+    if normalized == "positive":
+        return "up"
+    if normalized == "negative":
+        return "down"
+    return "flat"
+
+
+@lru_cache(maxsize=3)
+def _load_news_sentiment_feed(market: str) -> List[Dict[str, Any]]:
+    """
+    Load mock AlphaVantage NEWS_SENTIMENT data from backend/_lib.
+
+    Avoid hardcoding filenames by discovering `mock_news_sentiment_*.json` files and
+    selecting the one that matches the requested market.
+    """
+    lib_dir = Path(__file__).resolve().parents[2] / "_lib"
+    candidates = list(lib_dir.glob("mock_news_sentiment_*.json"))
+    if not candidates:
+        return []
+
+    selected: Optional[Path] = None
+    normalized_market = (market or "").strip().lower()
+    for path in candidates:
+        # e.g. news_sentiment_crypto.json -> "crypto"
+        stem = path.stem  # mock_news_sentiment_crypto
+        if stem.startswith("mock_news_sentiment_"):
+            suffix = stem.replace("mock_news_sentiment_", "", 1).lower()
+            if suffix == normalized_market:
+                selected = path
+                break
+
+    # If market doesn't match any discovered file, just pick the first available.
+    mock_file = selected or candidates[0]
+    try:
+        with open(mock_file, "r", encoding="utf-8") as handle:
+            payload = json.load(handle)
+    except Exception:
+        return []
+
+    items = payload.get("feed") or payload.get("items") or []
+    return items if isinstance(items, list) else []
+
+
+def _compute_sentiment_stats_from_feed(asset: str, feed_items: List[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
+    asset_symbol = _asset_to_ticker(asset)
+    if not asset_symbol:
+        return None
+
+    per_day_scores: Dict[str, List[float]] = {}
+    total_articles = 0
+
+    for item in feed_items:
+        date_str = item.get("time_published")
+        if not isinstance(date_str, str) or not re.match(r"^\d{8}T\d{6}$", date_str):
+            continue
+
+        date_key = f"{date_str[0:4]}-{date_str[4:6]}-{date_str[6:8]}"
+
+        ticker_sentiments = item.get("ticker_sentiments") or item.get("ticker_sentiment") or []
+        if not isinstance(ticker_sentiments, list):
+            continue
+
+        for ts in ticker_sentiments:
+            if not isinstance(ts, dict):
+                continue
+
+            ticker = (ts.get("ticker") or "").upper()
+            if ticker.startswith("CRYPTO:") or ticker.startswith("FOREX:"):
+                ticker = ticker.split(":", 1)[1]
+
+            if ticker != asset_symbol:
+                continue
+
+            raw_score = ts.get("ticker_sentiment_score")
+            if raw_score is None:
+                raw_score = ts.get("sentiment_score")
+            try:
+                score = float(raw_score or 0)
+            except Exception:
+                score = 0.0
+
+            per_day_scores.setdefault(date_key, []).append(score)
+            total_articles += 1
+
+    if not per_day_scores:
+        return None
+
+    sorted_days = sorted(per_day_scores.keys())
+    daily_averages = [sum(per_day_scores[d]) / len(per_day_scores[d]) for d in sorted_days]
+
+    average = sum(daily_averages) / len(daily_averages)
+    latest = daily_averages[-1]
+    previous = daily_averages[-2] if len(daily_averages) > 1 else latest
+
+    trend = "neutral"
+    if latest > previous + 0.05:
+        trend = "positive"
+    elif latest < previous - 0.05:
+        trend = "negative"
+
+    label = _classify_sentiment(latest)
+
+    return {
+        "symbol": asset_symbol,
+        "latest": round(latest, 3),
+        "average": round(average, 3),
+        "articles": total_articles,
+        "label": label,
+        "trend": trend,
+    }
+
+
+def _social_card(asset: str) -> Dict[str, Any]:
+    best_stats: Optional[Dict[str, Any]] = None
+    best_articles = -1
+
+    for market in ("crypto", "forex", "stocks"):
+        feed_items = _load_news_sentiment_feed(market)
+        stats = _compute_sentiment_stats_from_feed(asset, feed_items)
+        if not stats:
+            continue
+        if stats["articles"] > best_articles:
+            best_stats = stats
+            best_articles = stats["articles"]
+
+    if not best_stats:
+        return {
+            "asset": asset,
+            "symbol": _asset_to_ticker(asset) or asset,
+            "latest": 0.0,
+            "average": 0.0,
+            "articles": 0,
+            "label": "neutral",
+            "trend": "neutral",
+            "latest_text": "0.000 (Neutral)",
+            "average_text": "0.000",
+            "articles_text": "0",
+            "trend_icon": "flat",
+            "score": 0.0,
+            "tone": "neutral",
+            "intensity": "Low",
+        }
+
+    label_display = _format_label(best_stats["label"])
+    latest_value = float(best_stats["latest"])
+    average_value = float(best_stats["average"])
+    articles_value = int(best_stats["articles"])
+
+    intensity = _classify_intensity(int(best_stats["articles"]))
+    return {
+        **best_stats,
+        "asset": asset,
+        # --- fields to match the UI card (Latest / Average / Articles) ---
+        "latest_text": f"{latest_value:.3f} ({label_display})",
+        "average_text": f"{average_value:.3f}",
+        "articles_text": str(articles_value),
+        "trend_icon": _trend_icon(best_stats["trend"]),
+        "score": best_stats["latest"],
+        "tone": best_stats["label"],
+        "intensity": intensity,
+    }
 
 
 def _build_response2(asset: str) -> Dict[str, Any]:
@@ -330,10 +549,7 @@ def _build_response2(asset: str) -> Dict[str, Any]:
         "asset": asset,
         "reply": opener,
         "social_explanation": random.choice(SOCIAL_EXPLANATION_TEMPLATES),
-        "social_card": _mock_social_card(asset),
-        "news_intro": "To understand what may be influencing this sentiment, here are today's relevant headlines.",
-        "news": _mock_news(asset),
-        "cta": "Shall we take one more step?",
+        "social_card": _social_card(asset),
     }
 
 
@@ -555,16 +771,16 @@ def generate_chat_reply_new(messages: List[Dict[str, str]]) -> Optional[Dict[str
     # 🔥 Response2 之后 → Response3
     if stage == "SOCIAL_CONTEXT":
         # 检查是否是继续命令
-        if _normalize(last_msg) in ["continue", "next", "go", "yes", "show news", "proceed", "let's go", "okay", "ok"]:
-            print(f"[DEBUG] Transitioning to Response3 for asset: {last_asset}")
-            return _build_response3_to_news(last_asset)
+        if _normalize(last_msg) in ["continue", "next", "go", "yes", "proceed", "let's go", "okay", "ok"]:
+            print(f"[DEBUG] After social context, moving to Response4 (ask login) for asset: {last_asset}")
+            return _build_response4_ask_login(last_asset)
         
         # 等待用户确认
         return {
             "success": True,
             "source": "rule_based_v1",
             "type": "waiting_user_confirmation",
-            "reply": "Ready to see the news driving this sentiment?",
+            "reply": "Would you like to continue?",
             "cta": True
         }
 

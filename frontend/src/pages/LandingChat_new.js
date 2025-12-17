@@ -15,6 +15,8 @@ const MemoNewsSection = React.memo(NewsSection);
  * -------------------------------------- */
 function MessageBubble({ role, text, children }) {
   const isUser = role === 'user';
+  const hasText = Boolean(text && String(text).trim().length > 0);
+  const isCardOnly = !isUser && !hasText && Boolean(children);
 
   // ✅ 用户气泡：自适应宽度，不强制断词
   // ✅ AI气泡：固定最大宽度，可以断词和换行
@@ -36,9 +38,114 @@ function MessageBubble({ role, text, children }) {
           </div>
         )}
 
-        <div className={`${bubbleBase} ${bubbleStyles}`}>
-          {text}
+        <div
+          className={`${isCardOnly ? 'w-full max-w-[95%] md:max-w-[90%] lg:max-w-[82%]' : bubbleBase} ${
+            isCardOnly ? 'bg-transparent border-0 shadow-none p-0' : bubbleStyles
+          }`}
+        >
+          {hasText ? text : null}
           {children}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function SentimentMiniCard({ card }) {
+  const symbol = card?.symbol || card?.asset || '';
+  const latest = typeof card?.latest === 'number' ? card.latest : Number(card?.latest || 0);
+  const average = typeof card?.average === 'number' ? card.average : Number(card?.average || 0);
+  const articles = typeof card?.articles === 'number' ? card.articles : Number(card?.articles || 0);
+
+  const labelRaw = (card?.label || 'neutral').toString().toLowerCase();
+  const labelDisplay = card?.latest_text?.match(/\(([^)]+)\)/)?.[1] || (labelRaw ? labelRaw[0].toUpperCase() + labelRaw.slice(1) : 'Neutral');
+
+  const labelColor =
+    labelRaw === 'positive'
+      ? 'text-green-400'
+      : labelRaw === 'negative'
+        ? 'text-red-400'
+        : 'text-yellow-400';
+
+  const trendIcon = (card?.trend_icon || 'flat').toString().toLowerCase();
+  const trendGlyph = trendIcon === 'up' ? '↗' : trendIcon === 'down' ? '↘' : '→';
+  const trendColor = trendIcon === 'up' ? 'text-green-400' : trendIcon === 'down' ? 'text-red-400' : 'text-white/55';
+
+  const latestText = card?.latest_text || `${latest.toFixed(3)} (${labelDisplay})`;
+  const averageText = card?.average_text || average.toFixed(3);
+  const articlesText = card?.articles_text || String(articles);
+
+  return (
+    <div className="w-full max-w-[520px] rounded-2xl border border-white/10 bg-white/[0.06] backdrop-blur px-5 py-4 shadow-[0_18px_45px_rgba(5,8,20,0.45)]">
+      <div className="flex items-center justify-between gap-4">
+        <div className="text-white font-semibold text-lg tracking-wide">{symbol}</div>
+        <div className="flex items-center gap-2 text-sm">
+          <span className="text-white/60">Latest:</span>
+          <span className={`font-semibold ${labelColor}`}>{latestText}</span>
+          <span className={`font-semibold ${trendColor}`}>{trendGlyph}</span>
+        </div>
+      </div>
+
+      <div className="mt-2 flex items-center justify-between text-sm">
+        <div className="flex items-center gap-2">
+          <span className="text-white/60">Average:</span>
+          <span className="text-white font-medium">{averageText}</span>
+        </div>
+        <div className="flex items-center gap-2">
+          <span className="text-white/60">Articles:</span>
+          <span className="text-white font-medium">{articlesText}</span>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function SentimentCard({ card }) {
+  const symbol = card?.symbol || card?.asset || '';
+  const latest = typeof card?.latest === 'number' ? card.latest : Number(card?.latest || 0);
+  const average = typeof card?.average === 'number' ? card.average : Number(card?.average || 0);
+  const articles = typeof card?.articles === 'number' ? card.articles : Number(card?.articles || 0);
+
+  const labelRaw = (card?.label || 'neutral').toString().toLowerCase();
+  const labelDisplay =
+    card?.latest_text?.match(/\(([^)]+)\)/)?.[1] ||
+    (labelRaw ? labelRaw[0].toUpperCase() + labelRaw.slice(1) : 'Neutral');
+
+  const latestText = card?.latest_text || `${latest.toFixed(3)} (${labelDisplay})`;
+  const averageText = card?.average_text || average.toFixed(3);
+  const articlesText = card?.articles_text || String(articles);
+
+  const labelColor =
+    labelRaw === 'positive'
+      ? 'text-green-400'
+      : labelRaw === 'negative'
+        ? 'text-red-400'
+        : 'text-yellow-400';
+
+  const trendIcon = (card?.trend_icon || 'flat').toString().toLowerCase();
+  const trendGlyph = trendIcon === 'up' ? '↗' : trendIcon === 'down' ? '↘' : '→';
+  const trendColor =
+    trendIcon === 'up' ? 'text-green-400' : trendIcon === 'down' ? 'text-red-400' : 'text-white/55';
+
+  return (
+    <div className="w-full max-w-[780px] rounded-[28px] bg-gradient-to-br from-[#2d4a9e] via-[#1e2a5e] to-[#0f1629] px-8 py-7 shadow-[0_26px_70px_rgba(5,8,20,0.60)]">
+      <div className="flex items-center justify-between gap-4">
+        <div className="text-white font-semibold text-xl tracking-wide">{symbol}</div>
+        <div className="flex items-center gap-2 text-sm">
+          <span className="text-white/60">Latest:</span>
+          <span className={`font-semibold ${labelColor}`}>{latestText}</span>
+          <span className={`font-semibold ${trendColor}`}>{trendGlyph}</span>
+        </div>
+      </div>
+
+      <div className="mt-3 flex items-center justify-between text-sm">
+        <div className="flex items-center gap-2">
+          <span className="text-white/60">Average:</span>
+          <span className="text-white font-medium">{averageText}</span>
+        </div>
+        <div className="flex items-center gap-2">
+          <span className="text-white/60">Articles:</span>
+          <span className="text-white font-medium">{articlesText}</span>
         </div>
       </div>
     </div>
@@ -158,8 +265,6 @@ export default function LandingChat_new() {
           asset: assetName,
           social_card: response.social_card,
           social_explanation: response.social_explanation,
-          news_intro: response.news_intro,
-          news: response.news,
         });
 
         setSelectedAsset({
@@ -170,10 +275,11 @@ export default function LandingChat_new() {
 
         setShowNews(false);
 
-        if (response.social_card?.score) {
+        if (response.social_card) {
           botMessages.push({
             role: 'assistant',
-            text: `Social Score: ${response.social_card.score} (${response.social_card.tone}, ${response.social_card.intensity})`,
+            text: '',
+            social_card: response.social_card,
           });
         }
 
@@ -184,37 +290,9 @@ export default function LandingChat_new() {
           });
         }
 
-        if (Array.isArray(response.news) && response.news.length) {
-          const newsItems = response.news.map((n) => `• ${n}`).join('\n');
-          botMessages.push({
-            role: 'assistant',
-            text: `News:\n${newsItems}`,
-          });
-        }
       }
 
-      if (isResponse3) {
-        console.log('[LandingChat] Response3 detected, showing news');
-        setInsight(null);
-        setShowNews(true);
-
-        if (response.asset) {
-          const assetName = response.asset;
-          setSelectedAsset({
-            symbol: extractSymbol(assetName),
-            name: assetName,
-            category: getAssetCategory(assetName),
-          });
-        }
-
-        if (Array.isArray(response.news) && response.news.length) {
-          const newsItems = response.news.map((n) => `• ${n}`).join('\n');
-          botMessages.push({
-            role: 'assistant',
-            text: `News for ${response.asset || 'asset'}:\n${newsItems}`,
-          });
-        }
-      }
+      // News output removed
 
       // 🔥 Response4a: 导航到登录页面
       if (response?.type === 'response4_navigate_login') {
@@ -575,6 +653,11 @@ export default function LandingChat_new() {
                   >
                     {messages.map((msg, idx) => (
                       <MessageBubble key={`${msg.role}-${idx}`} role={msg.role} text={msg.text}>
+                        {msg.social_card && (
+                          <div className="mt-1">
+                            <SentimentCard card={msg.social_card} />
+                          </div>
+                        )}
                         {msg.chips && (
                           <div className="mt-4 flex flex-nowrap gap-2 overflow-x-auto pb-1">
                             {msg.chips.map((chip, chipIdx) => (
