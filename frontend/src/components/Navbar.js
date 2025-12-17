@@ -107,6 +107,7 @@ const Navbar = () => {
         <div className="flex items-center justify-between">
           <div className="flex items-center gap-4">
             <motion.div whileHover={{ scale: 1.05 }} whileTap={{ scale: 0.95 }}>
+              {/* Use shared Logo component to keep branding consistent */}
               <Link to="/" className="flex items-center gap-2">
                 <FaBitcoin className="text-3xl text-indigo-500 drop-shadow-[0_0_10px_rgba(102,126,234,0.5)]" />
                 <span className="text-xl font-bold bg-gradient-to-r from-indigo-500 to-purple-600 bg-clip-text text-transparent">

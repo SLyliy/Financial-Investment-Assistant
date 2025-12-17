@@ -2,26 +2,44 @@ import React, { useMemo, useRef, useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { apiService } from '../services/api';
 import NewsSection from '../components/NewsSection';
+import { FaBitcoin, FaRobot } from 'react-icons/fa';
 
 // Picture Resource - 图片资源
 import sendBtn from '../picture/send_btn.png';
+
+// ✅ Memoized NewsSection (reduce unnecessary rerenders / flicker)
+const MemoNewsSection = React.memo(NewsSection);
 
 /* ----------------------------------------
  * Message Bubble
  * -------------------------------------- */
 function MessageBubble({ role, text, children }) {
-  const base =
-    'max-w-[80%] px-4 py-3 rounded-2xl shadow-sm text-sm leading-relaxed whitespace-pre-wrap break-words';
-  const styles =
-    role === 'user'
-      ? 'bg-blue-600 text-white ml-auto rounded-br-sm'
-      : 'bg-white text-gray-800 border border-gray-200 rounded-bl-sm';
+  const isUser = role === 'user';
+
+  // ✅ 用户气泡：自适应宽度，不强制断词
+  // ✅ AI气泡：固定最大宽度，可以断词和换行
+  const bubbleBase = isUser
+    ? 'inline-block px-6 py-4 rounded-[26px] text-base leading-relaxed shadow-[0_18px_45px_rgba(5,8,20,0.55)] transition-all duration-300'
+    : 'w-fit max-w-[88%] md:max-w-[76%] lg:max-w-[64%] px-6 py-4 rounded-[26px] text-base leading-relaxed shadow-[0_18px_45px_rgba(5,8,20,0.55)] transition-all duration-300';
+
+  const bubbleStyles = isUser
+    ? 'bg-white/[0.06] text-gray-100 border border-white/[0.10] backdrop-blur'
+    : // ✅ 内部颜色：蓝黑 -> 黑（边框不变）
+      'bg-gradient-to-br from-[#2d4a9e] via-[#1e2a5e] to-[#0f1629] text-white border border-[#3c6aff]/30 whitespace-pre-wrap break-words';
 
   return (
-    <div className={`flex ${role === 'user' ? 'justify-end' : 'justify-start'} mb-3`}>
-      <div className={`${base} ${styles}`}>
-        {text}
-        {children}
+    <div className={`flex ${isUser ? 'justify-end' : 'justify-start'} mb-6`}>
+      <div className={`flex items-start gap-3 ${isUser ? 'flex-row-reverse' : ''}`}>
+        {!isUser && (
+          <div className="w-11 h-11 rounded-3xl bg-white/10 border border-white/20 flex items-center justify-center shadow-inner shadow-blue-900/40 backdrop-blur">
+            <FaRobot className="text-lg text-white" />
+          </div>
+        )}
+
+        <div className={`${bubbleBase} ${bubbleStyles}`}>
+          {text}
+          {children}
+        </div>
       </div>
     </div>
   );
@@ -38,7 +56,7 @@ export default function LandingChat_new() {
   const [error, setError] = useState('');
   const [insight, setInsight] = useState(null);
   const scrollRef = useRef(null);
-  
+
   const [selectedAsset, setSelectedAsset] = useState(null);
   const [showNews, setShowNews] = useState(false);
 
@@ -58,11 +76,11 @@ export default function LandingChat_new() {
   // 🔥 辅助函数：从资产名称提取符号
   const extractSymbol = (assetName) => {
     const assetMap = {
-      'Gold': 'GOLD',
-      'Bitcoin': 'BTC',
-      'Ethereum': 'ETH',
+      Gold: 'GOLD',
+      Bitcoin: 'BTC',
+      Ethereum: 'ETH',
       'US Stocks': 'SPY',
-      'Indices': 'VIX'
+      Indices: 'VIX',
     };
     return assetMap[assetName] || assetName.toUpperCase();
   };
@@ -70,14 +88,23 @@ export default function LandingChat_new() {
   // 🔥 新增：获取资产类别
   const getAssetCategory = (assetName) => {
     const categoryMap = {
-      'Gold': 'commodity',
-      'Bitcoin': 'crypto',
-      'Ethereum': 'crypto',
+      Gold: 'commodity',
+      Bitcoin: 'crypto',
+      Ethereum: 'crypto',
       'US Stocks': 'stock',
-      'Indices': 'index'
+      Indices: 'index',
     };
     return categoryMap[assetName] || 'crypto';
   };
+
+  // ✅ Shared panel height (chat + news aligned)
+  const panelStyle = useMemo(
+    () => ({
+      height: 'calc(100vh - 140px)',
+      minHeight: 760,
+    }),
+    []
+  );
 
   /* ----------------------------------------
    * Core send logic
@@ -93,7 +120,7 @@ export default function LandingChat_new() {
     setInput('');
     setError('');
     setLoading(true);
-    
+
     const isContinueCommand = content.toLowerCase() === 'continue';
     if (!isContinueCommand) {
       setInsight(null);
@@ -107,13 +134,16 @@ export default function LandingChat_new() {
       }));
 
       console.log('[LandingChat] Sending messages count:', backendMessages.length);
-      console.log('[LandingChat] Last 3 messages:', backendMessages.slice(-3).map(m => ({
-        role: m.role,
-        content: m.content.substring(0, 50)
-      })));
+      console.log(
+        '[LandingChat] Last 3 messages:',
+        backendMessages.slice(-3).map((m) => ({
+          role: m.role,
+          content: m.content.substring(0, 50),
+        }))
+      );
 
       const response = await apiService.chatLanding(backendMessages);
-      
+
       console.log('[LandingChat] Backend response:', response);
 
       const botMessages = [];
@@ -123,7 +153,7 @@ export default function LandingChat_new() {
 
       if (isResponse2) {
         const assetName = response.asset;
-        
+
         setInsight({
           asset: assetName,
           social_card: response.social_card,
@@ -131,16 +161,15 @@ export default function LandingChat_new() {
           news_intro: response.news_intro,
           news: response.news,
         });
-        
+
         setSelectedAsset({
           symbol: extractSymbol(assetName),
           name: assetName,
-          category: getAssetCategory(assetName)
+          category: getAssetCategory(assetName),
         });
-        
+
         setShowNews(false);
 
-        // push asset overview as chat bubbles instead of separate cards
         if (response.social_card?.score) {
           botMessages.push({
             role: 'assistant',
@@ -167,18 +196,17 @@ export default function LandingChat_new() {
       if (isResponse3) {
         console.log('[LandingChat] Response3 detected, showing news');
         setInsight(null);
-        setShowNews(false);
-        
+        setShowNews(true);
+
         if (response.asset) {
           const assetName = response.asset;
           setSelectedAsset({
             symbol: extractSymbol(assetName),
             name: assetName,
-            category: getAssetCategory(assetName)
+            category: getAssetCategory(assetName),
           });
         }
 
-        // push news list as chat bubble
         if (Array.isArray(response.news) && response.news.length) {
           const newsItems = response.news.map((n) => `• ${n}`).join('\n');
           botMessages.push({
@@ -188,10 +216,9 @@ export default function LandingChat_new() {
         }
       }
 
-      // 🔥 Response4: 导航到登录页面
+      // 🔥 Response4a: 导航到登录页面
       if (response?.type === 'response4_navigate_login') {
         console.log('[LandingChat] Response4 navigate login detected!', response);
-        // 先显示消息，然后导航
         const navPath = response?.path || '/login';
         setTimeout(() => {
           console.log('[LandingChat] Now navigating to:', navPath);
@@ -249,22 +276,18 @@ export default function LandingChat_new() {
 
       // 🔥 3. Response2 后添加跟进消息（带 Continue 按钮）
       if (isResponse2) {
-        // 添加一条新的跟进消息，询问是否继续看新闻
-        // 注意：文本不能包含后端 TO_NEWS 阶段的关键词
         botMessages.push({
           role: 'assistant',
-          text: 'Would you like to continue and see what\'s happening in the news?',
+          text: "Would you like to continue and see what's happening in the news?",
           chips: [{ label: 'Continue', icon: '→' }],
         });
       }
 
       // 🔥 3.1 Response3 后添加跟进消息（询问是否登录）
       if (isResponse3) {
-        // 添加一条新的跟进消息，询问是否继续
-        // 注意：文本不能包含后端 ASK_LOGIN 阶段的关键词
         botMessages.push({
           role: 'assistant',
-          text: 'Feel free to browse through the articles. Click Continue when you\'re ready to proceed.',
+          text: "Feel free to browse through the articles. Click Continue when you're ready to proceed.",
           chips: [{ label: 'Continue', icon: '→' }],
         });
       }
@@ -282,14 +305,12 @@ export default function LandingChat_new() {
       if (response?.type === 'response4_ask_login' && response?.actions) {
         const lastMsg = botMessages[botMessages.length - 1];
         if (lastMsg) {
-          // 直接使用 actions 作为 chips，不要再添加其他按钮
           lastMsg.chips = response.actions.map((a) => ({
             label: a.label,
             icon: a.icon || '',
             action: a.action,
             path: a.path,
           }));
-          // 清除 actions 避免重复渲染
           lastMsg.actions = null;
         }
       }
@@ -319,9 +340,10 @@ export default function LandingChat_new() {
       }
 
       // 7. Yes/No buttons (旧逻辑 - 排除新的 Response4 类型)
-      const isNewResponse4 = response?.type === 'response4_ask_login' || 
-                             response?.type === 'response4_1_other_features' ||
-                             response?.type === 'response4_1_restart';
+      const isNewResponse4 =
+        response?.type === 'response4_ask_login' ||
+        response?.type === 'response4_1_other_features' ||
+        response?.type === 'response4_1_restart';
       if (response?.cta && !isResponse2 && response?.type !== 'waiting_user_confirmation' && !isNewResponse4) {
         const lastMsg = botMessages[botMessages.length - 1];
         if (lastMsg && !lastMsg.chips) {
@@ -349,7 +371,6 @@ export default function LandingChat_new() {
       }
 
       setMessages((prev) => [...prev, ...botMessages]);
-      
     } catch (e) {
       console.error('[LandingChat] Error:', e);
       setError(e?.message || 'Failed to send message.');
@@ -368,14 +389,13 @@ export default function LandingChat_new() {
 
   const handleSuggestion = (term, action, path) => {
     console.log('[LandingChat] Clicked:', term, 'Action:', action, 'Path:', path);
-    
-    // 🔥 处理导航操作 - 直接点击带有 navigate 动作的按钮
+
     if (action === 'navigate' && path) {
       console.log('[LandingChat] Direct navigation to:', path);
       navigate(path);
       return;
     }
-    
+
     if (term === 'Continue') {
       sendMessage('continue');
       return;
@@ -388,8 +408,7 @@ export default function LandingChat_new() {
       sendMessage('no');
       return;
     }
-    
-    // 🔥 Response4 登录按钮 - 直接导航
+
     if (term === 'Yes, Log In') {
       console.log('[LandingChat] Yes, Log In clicked - navigating to /login');
       navigate('/login');
@@ -399,8 +418,7 @@ export default function LandingChat_new() {
       sendMessage('no');
       return;
     }
-    
-    // 🔥 Response4.1 功能按钮 - 直接导航
+
     if (term === 'Go to Dashboard') {
       console.log('[LandingChat] Go to Dashboard clicked - navigating to /dashboard');
       navigate('/dashboard');
@@ -427,100 +445,236 @@ export default function LandingChat_new() {
    * Render
    * -------------------------------------- */
   return (
-    <div className="flex flex-col items-center py-10 gap-8 px-4">
-      {/* Header */}
-      <div className="text-center space-y-3">
-        <div className="flex flex-col items-center gap-3">
-          <div className="h-16 w-16 rounded-full bg-blue-600 flex items-center justify-center shadow-md">
-            <span className="text-white text-2xl font-bold">SG</span>
-          </div>
-          <div className="text-3xl font-semibold text-gray-900">SafeGuard</div>
-          <div className="text-base text-gray-500">AI Investment Assistant</div>
-        </div>
-        <p className="text-sm text-gray-500">
-          Ask about assets, correlations, news, or strategies.
-        </p>
+    <div className="min-h-screen w-full relative overflow-hidden bg-[#030615]">
+      {/* 背景柔光（web 版，铺满大屏） */}
+      <div className="pointer-events-none absolute inset-0">
+        <div className="absolute -top-48 -left-48 w-[720px] h-[720px] rounded-full bg-blue-600/18 blur-[110px]" />
+        <div className="absolute -bottom-56 -right-56 w-[760px] h-[760px] rounded-full bg-indigo-500/14 blur-[120px]" />
+        <div className="absolute inset-0 bg-gradient-to-b from-[#070b1d] via-[#040616] to-[#02030c]" />
       </div>
 
-      {/* Chat */}
-      <div
-        className="w-full max-w-4xl bg-gray-50 border border-gray-200 rounded-2xl h-[400px] p-4 overflow-y-auto"
-        ref={scrollRef}
-      >
-        {messages.length === 0 && (
-          <div className="text-center text-gray-500 text-sm mt-10">
-            Start a conversation to see replies here.
+      {/* ✅ Web container: wide + centered */}
+      <div className="relative z-10 mx-auto w-full max-w-7xl px-6 lg:px-10 py-20">
+        {/* -------------- Empty state (web) -------------- */}
+        {messages.length === 0 ? (
+          <div className="flex flex-col items-start w-full max-w-4xl mx-auto">
+            {/* Brand - 使用与导航栏完全相同的样式，整体放大 */}
+            <div className="flex items-center gap-4 mb-8">
+              <FaBitcoin className="text-[30px] text-indigo-500 drop-shadow-[0_0_10px_rgba(102,126,234,0.5)]" />
+              <span className="text-[30px] leading-[1.2] font-bold bg-gradient-to-r from-[#5b7adb] to-[#3d5fa8] bg-clip-text text-transparent">
+                Safe Guard
+              </span>
+            </div>
+
+            {/* Main title */}
+            <div className="text-white text-[30px] leading-[1.2] font-semibold tracking-tight mb-8">
+              Hello! How can I assist you today?
+            </div>
+
+            {/* Assistant intro card 1 */}
+            <div className="w-full max-w-4xl mb-5">
+              <div
+                className={
+                  'rounded-[28px] border border-white/10 bg-gradient-to-br from-[#2d4a9e] via-[#1e2a5e] to-[#0f1629] ' +
+                  'shadow-[0_30px_80px_rgba(0,0,0,0.55)] p-7 flex gap-4 items-center'
+                }
+              >
+                <div className="w-14 h-14 rounded-[20px] bg-white/15 border border-white/20 flex items-center justify-center backdrop-blur flex-shrink-0">
+                  <span className="text-white text-xl font-semibold">AI</span>
+                </div>
+                <div className="text-white/95 text-lg leading-snug">
+                  I can provide insights into market risks, probabilities, and financial scenarios.
+                </div>
+              </div>
+            </div>
+
+            {/* Assistant intro card 2 */}
+            <div className="w-full max-w-4xl mb-10">
+              <div
+                className={
+                  'rounded-[28px] border border-white/10 bg-gradient-to-br from-[#1a2332] via-[#141821] to-[#0a0c12] ' +
+                  'shadow-[0_30px_80px_rgba(0,0,0,0.55)] p-7 flex gap-4 items-center'
+                }
+              >
+                <div className="w-14 h-14 rounded-[20px] bg-white/15 border border-white/20 flex items-center justify-center backdrop-blur flex-shrink-0">
+                  <span className="text-white text-xl font-semibold">AI</span>
+                </div>
+                <div className="text-white/95 text-lg leading-snug">
+                  I can show you news, social sentiment, and price charts tailored to your risk profile.
+                </div>
+              </div>
+            </div>
+
+            {/* Search bar */}
+            <form
+              onSubmit={handleSubmit}
+              className="w-full max-w-4xl rounded-[28px] border border-white/10 bg-white/[0.06] backdrop-blur px-6 py-5 flex items-center gap-3 shadow-[0_22px_60px_rgba(0,0,0,0.55)] mb-6"
+            >
+              <input
+                value={input}
+                onChange={(e) => setInput(e.target.value)}
+                placeholder="Try: Gold, Bitcoin, Ethereum..."
+                className="flex-1 outline-none text-white placeholder:text-white/40 text-lg bg-transparent"
+              />
+              <button
+                type="submit"
+                disabled={!canSend}
+                className={`w-12 h-12 rounded-full flex items-center justify-center transition ${
+                  !canSend ? 'opacity-40 cursor-not-allowed' : 'hover:bg-white/[0.07]'
+                }`}
+              >
+                {loading ? (
+                  <div className="h-5 w-5 border-2 border-white/80 border-t-transparent rounded-full animate-spin" />
+                ) : (
+                  <img src={sendBtn} alt="Send" className="h-6 w-6 object-contain" />
+                )}
+              </button>
+            </form>
+
+            {/* Quick assets */}
+            <div className="flex flex-wrap justify-center gap-3 mb-6">
+              {['Gold', 'Bitcoin', 'Ethereum', 'US Stocks', 'Indices'].map((a) => (
+                <button
+                  key={a}
+                  type="button"
+                  onClick={() => sendMessage(a)}
+                  className="px-5 py-3 rounded-full border border-white/12 bg-white/[0.04] text-white/90 hover:bg-white/[0.07] transition text-base"
+                >
+                  {a}
+                </button>
+              ))}
+            </div>
           </div>
-        )}
+        ) : (
+          /* -------------- Chat state (web) -------------- */
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-stretch">
+            {/* Left: Chat column */}
+            <div className={`${showNews ? 'lg:col-span-6' : 'lg:col-span-12'}`}>
+              {/* Chat card */}
+              <div
+                className="rounded-[30px] border border-white/10 bg-white/[0.06] backdrop-blur shadow-[0_28px_80px_rgba(0,0,0,0.55)] overflow-hidden flex flex-col"
+                style={panelStyle}
+              >
+                {/* Chat header */}
+                <div className="px-6 py-5 border-b border-white/10 flex items-center gap-3">
+                  <div className="w-11 h-11 rounded-2xl bg-white/10 border border-white/15 flex items-center justify-center backdrop-blur">
+                    <FaBitcoin className="text-white/90 text-lg" />
+                  </div>
+                  <div>
+                    <div className="text-white font-semibold text-lg leading-tight">SafeGuard</div>
+                    <div className="text-white/55 text-sm">AI Investment Assistant</div>
+                  </div>
+                </div>
 
-        {messages.map((msg, idx) => (
-          <MessageBubble key={`${msg.role}-${idx}`} role={msg.role} text={msg.text}>
-            {msg.chips && (
-              <div className="mt-3 flex flex-nowrap gap-2 overflow-x-auto">
-                {msg.chips.map((chip, chipIdx) => (
-                  <button
-                    key={`${chip.label}-${chipIdx}`}
-                    type="button"
-                    onClick={() => handleSuggestion(chip.label, chip.action, chip.path)}
-                    className="px-4 py-2 bg-white text-gray-800 rounded-xl border border-gray-200 shadow-sm hover:-translate-y-0.5 hover:shadow-md transition flex items-center gap-2 text-sm font-medium whitespace-nowrap"
+                {/* Messages (flex-1 scroll area) */}
+                <div className="px-6 py-6 flex-1 min-h-0">
+                  <div
+                    ref={scrollRef}
+                    className="h-full overflow-y-auto pr-2"
+                    style={{ scrollbarGutter: 'stable' }}
                   >
-                    {chip.icon && <span className="text-lg">{chip.icon}</span>}
-                    <span>{chip.label}</span>
-                  </button>
-                ))}
+                    {messages.map((msg, idx) => (
+                      <MessageBubble key={`${msg.role}-${idx}`} role={msg.role} text={msg.text}>
+                        {msg.chips && (
+                          <div className="mt-4 flex flex-nowrap gap-2 overflow-x-auto pb-1">
+                            {msg.chips.map((chip, chipIdx) => (
+                              <button
+                                key={`${chip.label}-${chipIdx}`}
+                                type="button"
+                                onClick={() => handleSuggestion(chip.label, chip.action, chip.path)}
+                                className="shrink-0 px-4 py-2 rounded-full border border-white/12 bg-white/[0.05] text-white/90 hover:bg-white/[0.08] transition flex items-center gap-2 text-sm font-medium whitespace-nowrap"
+                              >
+                                {chip.icon && <span className="text-base">{chip.icon}</span>}
+                                <span>{chip.label}</span>
+                              </button>
+                            ))}
+                          </div>
+                        )}
+
+                        {!msg.chips && msg.actions && (
+                          <div className="mt-4 flex flex-wrap gap-2">
+                            {msg.actions.map((a) => (
+                              <button
+                                key={a.key}
+                                type="button"
+                                onClick={() => handleSuggestion(a.label, a.action, a.path)}
+                                className="px-4 py-2 rounded-full border border-white/12 bg-white/[0.05] text-white/90 hover:bg-white/[0.08] transition text-sm font-medium"
+                              >
+                                {a.label}
+                              </button>
+                            ))}
+                          </div>
+                        )}
+                      </MessageBubble>
+                    ))}
+
+                    {error && (
+                      <div className="text-red-200 text-sm mt-2 p-4 bg-red-500/15 rounded-2xl border border-red-500/20">
+                        {error}
+                      </div>
+                    )}
+                  </div>
+                </div>
+
+                {/* Input (fixed bottom) */}
+                <div className="px-6 pb-6">
+                  <form
+                    onSubmit={handleSubmit}
+                    className="w-full rounded-[28px] border border-white/10 bg-white/[0.06] backdrop-blur px-5 py-4 flex items-center gap-3 shadow-[0_22px_60px_rgba(0,0,0,0.55)]"
+                  >
+                    <input
+                      value={input}
+                      onChange={(e) => setInput(e.target.value)}
+                      placeholder="Message..."
+                      className="flex-1 outline-none text-white placeholder:text-white/40 text-base bg-transparent"
+                    />
+                    <button
+                      type="submit"
+                      disabled={!canSend}
+                      className={`w-12 h-12 rounded-full flex items-center justify-center transition ${
+                        !canSend ? 'opacity-40 cursor-not-allowed' : 'hover:bg-white/[0.07]'
+                      }`}
+                    >
+                      {loading ? (
+                        <div className="h-5 w-5 border-2 border-white/80 border-t-transparent rounded-full animate-spin" />
+                      ) : (
+                        <img src={sendBtn} alt="Send" className="h-6 w-6 object-contain" />
+                      )}
+                    </button>
+                  </form>
+                </div>
+              </div>
+            </div>
+
+            {/* Right: News column (only when showNews=true) */}
+            {showNews && (
+              <div className="lg:col-span-6">
+                <div
+                  className="rounded-[30px] border border-white/10 bg-white/[0.06] backdrop-blur shadow-[0_28px_80px_rgba(0,0,0,0.55)] overflow-hidden flex flex-col"
+                  style={panelStyle}
+                >
+                  <div className="px-6 py-5 border-b border-white/10 flex items-center justify-between">
+                    <div className="text-white font-semibold">News</div>
+                    {selectedAsset?.name && <div className="text-white/60 text-sm">{selectedAsset.name}</div>}
+                  </div>
+
+                  {/* ✅ News scroll area aligned with chat */}
+                  <div className="p-4 flex-1 min-h-0">
+                    <div className="h-full overflow-y-auto pr-2" style={{ scrollbarGutter: 'stable' }}>
+                      <MemoNewsSection
+                        coin={selectedAsset}
+                        isStock={selectedAsset?.category === 'stock'}
+                        isForex={selectedAsset?.category === 'forex'}
+                        visible={showNews}
+                      />
+                    </div>
+                  </div>
+                </div>
               </div>
             )}
-
-            {/* 只在没有 chips 时才显示 actions */}
-            {!msg.chips && msg.actions && (
-              <div className="mt-3 flex flex-wrap gap-2">
-                {msg.actions.map((a) => (
-                  <button
-                    key={a.key}
-                    type="button"
-                    onClick={() => handleSuggestion(a.label, a.action, a.path)}
-                    className="px-4 py-2 bg-blue-50 text-blue-700 rounded-xl border border-blue-200 shadow-sm hover:bg-blue-100 transition text-sm font-medium"
-                  >
-                    {a.label}
-                  </button>
-                ))}
-              </div>
-            )}
-          </MessageBubble>
-        ))}
-
-        {error && (
-          <div className="text-red-500 text-sm mt-2 p-3 bg-red-50 rounded-lg border border-red-200">
-            {error}
           </div>
         )}
       </div>
-
-      {/* Input */}
-      <form
-        onSubmit={handleSubmit}
-        className="w-full max-w-4xl bg-white rounded-2xl shadow-md border border-gray-100 px-4 py-3 flex items-center gap-3 h-14"
-      >
-        <input
-          value={input}
-          onChange={(e) => setInput(e.target.value)}
-          placeholder="Try: Gold, Bitcoin, Ethereum..."
-          className="flex-1 h-full outline-none text-gray-800 placeholder:text-gray-400 text-base"
-        />
-        <button
-          type="submit"
-          disabled={!canSend}
-          className={`h-full w-14 bg-transparent flex items-center justify-center flex-shrink-0 transition ${
-            !canSend ? 'opacity-50 cursor-not-allowed' : ''
-          }`}
-        >
-          {loading ? (
-            <div className="h-5 w-5 border-2 border-blue-500 border-t-transparent rounded-full animate-spin" />
-          ) : (
-            <img src={sendBtn} alt="Send" className="h-6 w-6 object-contain" />
-          )}
-        </button>
-      </form>
     </div>
   );
 }

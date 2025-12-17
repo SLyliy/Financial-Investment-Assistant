@@ -1,8 +1,8 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { apiService } from '../services/api';
 import { Newspaper, ExternalLink, Clock, Loader2, Badge } from 'lucide-react';
 
-export default function NewsSection({ coin, preferredCoins = [], isStock = false, isForex = false }) {
+export default function NewsSection({ coin, preferredCoins, isStock = false, isForex = false }) {
   const [news, setNews] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
@@ -15,49 +15,95 @@ export default function NewsSection({ coin, preferredCoins = [], isStock = false
   const [generalInput, setGeneralInput] = useState('1');
   const [mode, setMode] = useState('related'); // 'related' | 'general'
 
+  /* ----------------------------------------
+   * Stable preferredCoins reference (fix flicker)
+   * -------------------------------------- */
+
+  // Normalize to a stable string key so parent re-render/new-array won't retrigger effects
+  const preferredCoinsKey = useMemo(() => {
+    const raw = Array.isArray(preferredCoins) ? preferredCoins : [];
+
+    // normalize + dedupe + sort for stability
+    const norm = raw
+      .map((s) => (typeof s === 'string' ? s.trim() : ''))
+      .filter(Boolean)
+      .map((s) => s.toUpperCase());
+
+    const dedup = Array.from(new Set(norm));
+    dedup.sort(); // stable order => stable key
+    return dedup.join('|');
+  }, [preferredCoins]);
+
+  // Memoized normalized preferred list derived from stable key
+  const normalizedPreferredCoins = useMemo(() => {
+    if (!preferredCoinsKey) return [];
+    return preferredCoinsKey.split('|');
+  }, [preferredCoinsKey]);
+
+  // Stabilize coin context for deps (avoid coin object identity causing re-fetch)
+  const coinSymbolKey = useMemo(() => {
+    const sym = coin?.symbol;
+    return typeof sym === 'string' ? sym.trim().toUpperCase() : '';
+  }, [coin?.symbol]);
+
+  const coinNameKey = useMemo(() => {
+    const nm = coin?.name;
+    return typeof nm === 'string' ? nm.trim() : '';
+  }, [coin?.name]);
+
+  /* ----------------------------------------
+   * Fetch News (depends on stable keys only)
+   * -------------------------------------- */
   useEffect(() => {
     let isMounted = true;
     setLoading(true);
+    setError(null);
 
-    // Unified news fetching for all market types (crypto, stock, forex)
     const fetchNews = async () => {
       try {
         let newsData = [];
-        console.log('[NewsSection] Fetching news:', { isStock, isForex, coin, preferredCoins });
 
         // Determine market type
-        let market = 'crypto'; // default
+        let market = 'crypto';
         if (isStock) market = 'stock';
         else if (isForex) market = 'forex';
 
-        // Prepare tickers based on market type
+        // Build tickers from stable keys
         let tickers = '';
-        if (coin?.symbol) {
+
+        if (coinSymbolKey) {
           if (isForex) {
-            // Extract base currency from pair like "EUR/USD" -> "EUR"
-            tickers = coin.symbol.split('/')[0];
+            tickers = coinSymbolKey.split('/')[0]; // "EUR/USD" -> "EUR"
           } else {
-            tickers = coin.symbol;
+            tickers = coinSymbolKey;
           }
-        } else if (preferredCoins.length > 0) {
+        } else if (normalizedPreferredCoins.length > 0) {
           if (isForex) {
-            // Extract base currencies from all pairs
-            tickers = preferredCoins.map(sym => sym.split('/')[0]).join(',');
+            tickers = normalizedPreferredCoins.map((sym) => sym.split('/')[0]).join(',');
           } else {
-            tickers = preferredCoins.join(',');
+            tickers = normalizedPreferredCoins.join(',');
           }
         }
 
-        // Fetch news using unified /news/sentiment endpoint for all market types
+        console.log('[NewsSection] Fetching news:', {
+          isStock,
+          isForex,
+          coinSymbol: coinSymbolKey,
+          coinName: coinNameKey,
+          preferredCoins: normalizedPreferredCoins,
+          market,
+          tickers,
+        });
+
         if (tickers) {
           const response = await apiService.makeRequest(
             `/news/sentiment?tickers=${tickers}&limit=100&sort=LATEST&market=${market}`,
             { method: 'GET' },
             '/api'
           );
-          
+
           if (response.success && Array.isArray(response.items)) {
-            newsData = response.items.map(item => ({
+            newsData = response.items.map((item) => ({
               headline: item.title || '',
               source: item.source || '',
               time: item.time_published || '',
@@ -72,11 +118,14 @@ export default function NewsSection({ coin, preferredCoins = [], isStock = false
             }));
             console.log(`[NewsSection] ${market} news fetched:`, newsData.length, 'articles');
           }
+        } else {
+          // no tickers => no fetch; keep stable + avoid perpetual loading
+          newsData = [];
         }
 
-        // Remove duplicates based on source
+        // Remove duplicates
         const seenSources = new Set();
-        const uniqueNews = newsData.filter(item => {
+        const uniqueNews = newsData.filter((item) => {
           const key = item.source + item.headline;
           if (!seenSources.has(key)) {
             seenSources.add(key);
@@ -100,38 +149,53 @@ export default function NewsSection({ coin, preferredCoins = [], isStock = false
     };
 
     fetchNews();
+    return () => {
+      isMounted = false;
+    };
+  }, [coinSymbolKey, coinNameKey, preferredCoinsKey, isStock, isForex]);
 
-    return () => { isMounted = false; };
-  }, [coin, preferredCoins, isStock, isForex]);
-
+  /* ----------------------------------------
+   * Pagination clamp (depends on memoized list)
+   * -------------------------------------- */
   useEffect(() => {
     const sortByTimeDesc = (arr) => arr.slice().sort((a, b) => new Date(b.time) - new Date(a.time));
     let rn = [];
     let gn = [];
-    if (coin?.symbol) {
-      rn = sortByTimeDesc(news.filter(item => isRelatedToCoin(item, coin)));
-      gn = sortByTimeDesc(news.filter(item => !isRelatedToCoin(item, coin)));
-    } else if (preferredCoins.length > 0) {
+
+    if (coinSymbolKey) {
+      rn = sortByTimeDesc(news.filter((item) => isRelatedToCoin(item, { symbol: coinSymbolKey, name: coinNameKey })));
+      gn = sortByTimeDesc(news.filter((item) => !isRelatedToCoin(item, { symbol: coinSymbolKey, name: coinNameKey })));
+    } else if (normalizedPreferredCoins.length > 0) {
       rn = sortByTimeDesc(news.filter(isRelatedToAnyPreferred));
-      gn = sortByTimeDesc(news.filter(item => !isRelatedToAnyPreferred(item)));
+      gn = sortByTimeDesc(news.filter((item) => !isRelatedToAnyPreferred(item)));
     } else {
       rn = [];
       gn = sortByTimeDesc(news);
     }
+
     const maxRelated = Math.max(1, Math.ceil(rn.length / PAGE_SIZE));
     const maxGeneral = Math.max(1, Math.ceil(gn.length / PAGE_SIZE));
-    setRelatedPage(prev => Math.min(Math.max(prev, 1), maxRelated));
-    setGeneralPage(prev => Math.min(Math.max(prev, 1), maxGeneral));
-    setRelatedInput(prev => String(Math.min(Math.max(parseInt(prev || '1', 10) || 1, 1), maxRelated)));
-    setGeneralInput(prev => String(Math.min(Math.max(parseInt(prev || '1', 10) || 1, 1), maxGeneral)));
-  }, [news, coin, preferredCoins]);
 
+    setRelatedPage((prev) => Math.min(Math.max(prev, 1), maxRelated));
+    setGeneralPage((prev) => Math.min(Math.max(prev, 1), maxGeneral));
+
+    setRelatedInput((prev) =>
+      String(Math.min(Math.max(parseInt(prev || '1', 10) || 1, 1), maxRelated))
+    );
+    setGeneralInput((prev) =>
+      String(Math.min(Math.max(parseInt(prev || '1', 10) || 1, 1), maxGeneral))
+    );
+  }, [news, coinSymbolKey, coinNameKey, preferredCoinsKey, normalizedPreferredCoins.length]);
+
+  /* ----------------------------------------
+   * Reset paging ONLY when context truly changes (memoized)
+   * -------------------------------------- */
   useEffect(() => {
     setRelatedPage(1);
     setGeneralPage(1);
     setRelatedInput('1');
     setGeneralInput('1');
-  }, [coin, preferredCoins]);
+  }, [coinSymbolKey, preferredCoinsKey, isStock, isForex]);
 
   useEffect(() => {
     if (mode === 'related') {
@@ -146,11 +210,12 @@ export default function NewsSection({ coin, preferredCoins = [], isStock = false
   const getRelativeTime = (isoString) => {
     if (!isoString) return '';
 
-    // Handle Alpha Vantage format: "20251030T183851"
     let dateStr = isoString;
     if (/^\d{8}T\d{6}$/.test(isoString)) {
-      // Convert "20251030T183851" to "2025-10-30T18:38:51"
-      dateStr = `${isoString.slice(0, 4)}-${isoString.slice(4, 6)}-${isoString.slice(6, 8)}T${isoString.slice(9, 11)}:${isoString.slice(11, 13)}:${isoString.slice(13, 15)}`;
+      dateStr = `${isoString.slice(0, 4)}-${isoString.slice(4, 6)}-${isoString.slice(6, 8)}T${isoString.slice(
+        9,
+        11
+      )}:${isoString.slice(11, 13)}:${isoString.slice(13, 15)}`;
     }
 
     const now = new Date();
@@ -180,71 +245,71 @@ export default function NewsSection({ coin, preferredCoins = [], isStock = false
   const isRelatedToCoin = (item, coinObj) => {
     if (!coinObj) return false;
 
-    // Check ticker_sentiments first (works for all market types: crypto, stock, forex)
     if (item.tickerSentiments && Array.isArray(item.tickerSentiments)) {
       const symbol = coinObj.symbol?.toUpperCase();
       if (symbol) {
-        return item.tickerSentiments.some(ts => {
+        return item.tickerSentiments.some((ts) => {
           const ticker = ts.ticker?.toUpperCase() || '';
-          
-          // For forex: match "FOREX:EUR" with "EUR/USD" or "EUR"
+
           if (isForex && ticker.startsWith('FOREX:')) {
             const tickerCurrency = ticker.replace('FOREX:', '');
             const baseCurrency = symbol.split('/')[0];
             return tickerCurrency === baseCurrency;
           }
-          
-          // For crypto: match "CRYPTO:BTC" with "BTC" or "BTCUSD"
+
           if (!isStock && !isForex && ticker.startsWith('CRYPTO:')) {
             const cryptoSymbol = ticker.replace('CRYPTO:', '');
             return cryptoSymbol === symbol || cryptoSymbol === symbol.replace('USD', '');
           }
-          
-          // For stock or exact match: direct comparison
+
           return ticker === symbol;
         });
       }
     }
 
-    // Fallback to headline/source matching if ticker_sentiments not available
     const termsToMatch = [];
     if (coinObj.symbol) termsToMatch.push(coinObj.symbol.toUpperCase());
     if (coinObj.name) termsToMatch.push(coinObj.name.toLowerCase());
     if (termsToMatch.length === 0) return false;
+
     const regex = new RegExp(`(^|[^a-zA-Z0-9])(${termsToMatch.join('|')})([^a-zA-Z0-9]|$)`, 'i');
     return regex.test(item.headline) || regex.test(item.source);
   };
 
+  // ✅ route filters through memoized list
   const isRelatedToAnyPreferred = (item) => {
-    return preferredCoins.some(symbol => isRelatedToCoin(item, { symbol }));
+    return normalizedPreferredCoins.some((symbol) => isRelatedToCoin(item, { symbol }));
   };
 
   let relatedNews = [];
   let generalNews = [];
 
-  if (coin?.symbol) {
-    relatedNews = news.filter(item => isRelatedToCoin(item, coin));
-    generalNews = news.filter(item => !isRelatedToCoin(item, coin));
-    console.log('[NewsSection] Filtered by coin:', { 
-      coinSymbol: coin.symbol, 
+  if (coinSymbolKey) {
+    relatedNews = news.filter((item) => isRelatedToCoin(item, { symbol: coinSymbolKey, name: coinNameKey }));
+    generalNews = news.filter((item) => !isRelatedToCoin(item, { symbol: coinSymbolKey, name: coinNameKey }));
+
+    console.log('[NewsSection] Filtered by coin:', {
+      coinSymbol: coinSymbolKey,
       totalNews: news.length,
-      relatedCount: relatedNews.length, 
-      generalCount: generalNews.length 
+      relatedCount: relatedNews.length,
+      generalCount: generalNews.length,
     });
-  } else if (preferredCoins.length > 0) {
+  } else if (normalizedPreferredCoins.length > 0) {
     relatedNews = news.filter(isRelatedToAnyPreferred);
-    generalNews = news.filter(item => !isRelatedToAnyPreferred(item));
-    console.log('[NewsSection] Filtered by preferred coins:', { 
-      preferredCoins,
+    generalNews = news.filter((item) => !isRelatedToAnyPreferred(item));
+
+    console.log('[NewsSection] Filtered by preferred coins:', {
+      preferredCoins: normalizedPreferredCoins,
+      preferredCoinsKey,
       totalNews: news.length,
-      relatedCount: relatedNews.length, 
-      generalCount: generalNews.length 
+      relatedCount: relatedNews.length,
+      generalCount: generalNews.length,
     });
   } else {
     generalNews = news;
   }
 
-  const sortByTimeDesc = arr => arr.slice().sort((a, b) => new Date(b.time) - new Date(a.time));
+  const sortByTimeDesc = (arr) => arr.slice().sort((a, b) => new Date(b.time) - new Date(a.time));
   relatedNews = sortByTimeDesc(relatedNews);
   generalNews = sortByTimeDesc(generalNews);
 
@@ -255,14 +320,13 @@ export default function NewsSection({ coin, preferredCoins = [], isStock = false
   const displayGeneralNews = generalNews.slice((generalPage - 1) * PAGE_SIZE, generalPage * PAGE_SIZE);
 
   const toggleExpand = (idx) => {
-    setExpandedNews(prev => ({ ...prev, [idx]: !prev[idx] }));
+    setExpandedNews((prev) => ({ ...prev, [idx]: !prev[idx] }));
   };
 
   const renderNewsItem = (n, i, isRelevant = false, keyPrefix = '') => {
     const isLongSource = n.source && n.source.split(' ').length > 6;
     const key = `${keyPrefix}${i}`;
 
-    // Determine sentiment badge color for stock news
     const getSentimentColor = (sentiment) => {
       if (!sentiment) return null;
       const label = sentiment.toLowerCase().replace(/-/g, '');
@@ -272,17 +336,14 @@ export default function NewsSection({ coin, preferredCoins = [], isStock = false
       return 'bg-blue-500';
     };
 
-    // Format sentiment label for display
     const formatSentimentLabel = (label) => {
       if (!label) return '';
-      return label.replace(/-/g, ' '); // "Somewhat-Bullish" -> "Somewhat Bullish"
+      return label.replace(/-/g, ' ');
     };
 
-    // Format authors array
     const formatAuthors = (authors) => {
       if (!authors || !Array.isArray(authors) || authors.length === 0) return '';
-      // Filter out URLs and join with comma
-      const authorNames = authors.filter(a => a && !a.startsWith('http'));
+      const authorNames = authors.filter((a) => a && !a.startsWith('http'));
       return authorNames.length > 0 ? authorNames.join(', ') : '';
     };
 
@@ -296,9 +357,7 @@ export default function NewsSection({ coin, preferredCoins = [], isStock = false
           </div>
           <div className="flex items-center gap-2 flex-shrink-0">
             <Clock className="h-3 w-3 text-muted-foreground" />
-            <span className="text-xs text-muted-foreground whitespace-nowrap">
-              {getRelativeTime(n.time)}
-            </span>
+            <span className="text-xs text-muted-foreground whitespace-nowrap">{getRelativeTime(n.time)}</span>
             {isRelevant && (
               <span className="text-xs font-semibold px-2 py-0.5 rounded-md whitespace-nowrap bg-green-500/20 text-green-600 dark:text-green-400">
                 Relevant
@@ -312,29 +371,27 @@ export default function NewsSection({ coin, preferredCoins = [], isStock = false
           </div>
         </div>
 
-        {/* Authors */}
         {n.authors && formatAuthors(n.authors) && (
-          <div className="text-xs text-muted-foreground mb-1">
-            By {formatAuthors(n.authors)}
-          </div>
+          <div className="text-xs text-muted-foreground mb-1">By {formatAuthors(n.authors)}</div>
         )}
 
-        {/* Title/Headline */}
         <div className="inline-flex gap-x-2 text-sm font-medium text-foreground leading-relaxed items-center">
           <Newspaper className="h-4 w-4 text-primary flex-shrink-0" />
           {n.url ? (
-            <a href={n.url} target="_blank" rel="noopener noreferrer" className="text-primary hover:underline inline-flex items-center gap-1">
+            <a
+              href={n.url}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="text-primary hover:underline inline-flex items-center gap-1"
+            >
               {n.headline}
             </a>
-          ) : n.headline}
+          ) : (
+            n.headline
+          )}
         </div>
 
-        {/* Summary */}
-        {n.summary && (
-          <div className="text-xs text-muted-foreground leading-relaxed">
-            {n.summary}
-          </div>
-        )}
+        {n.summary && <div className="text-xs text-muted-foreground leading-relaxed">{n.summary}</div>}
       </div>
     );
   };
@@ -357,7 +414,9 @@ export default function NewsSection({ coin, preferredCoins = [], isStock = false
           className="px-2 py-1 rounded border border-border disabled:opacity-50"
           onClick={goPrev}
           disabled={current <= 1}
-        >Prev</button>
+        >
+          Prev
+        </button>
         <div className="flex items-center gap-1">
           <span>Page</span>
           <input
@@ -366,7 +425,9 @@ export default function NewsSection({ coin, preferredCoins = [], isStock = false
             max={total}
             value={inputValue}
             onChange={(e) => setInput(e.target.value)}
-            onKeyDown={(e) => { if (e.key === 'Enter') commitInput(e.currentTarget.value); }}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') commitInput(e.currentTarget.value);
+            }}
             onBlur={(e) => commitInput(e.currentTarget.value)}
             className="w-16 px-2 py-1 rounded border border-border bg-background"
           />
@@ -381,7 +442,9 @@ export default function NewsSection({ coin, preferredCoins = [], isStock = false
           className="px-2 py-1 rounded border border-border disabled:opacity-50"
           onClick={goNext}
           disabled={current >= total}
-        >Next</button>
+        >
+          Next
+        </button>
       </div>
     );
   };
@@ -391,7 +454,6 @@ export default function NewsSection({ coin, preferredCoins = [], isStock = false
     return (
       <div className="flex items-center">
         <div className="relative inline-flex h-9 rounded-full border border-border bg-background/60 p-1 select-none">
-          {/* moving indicator */}
           <div
             className="absolute top-1 bottom-1 w-1/2 rounded-full bg-accent/40 transition-transform"
             style={{ transform: `translateX(${isRelated ? '0%' : '100%'})` }}
@@ -399,14 +461,18 @@ export default function NewsSection({ coin, preferredCoins = [], isStock = false
           <button
             type="button"
             onClick={() => setMode('related')}
-            className={`relative z-10 px-4 py-1 text-xs font-medium rounded-full ${isRelated ? 'text-foreground' : 'text-muted-foreground hover:text-foreground'}`}
+            className={`relative z-10 px-4 py-1 text-xs font-medium rounded-full ${
+              isRelated ? 'text-foreground' : 'text-muted-foreground hover:text-foreground'
+            }`}
           >
             Related
           </button>
           <button
             type="button"
             onClick={() => setMode('general')}
-            className={`relative z-10 px-4 py-1 text-xs font-medium rounded-full ${!isRelated ? 'text-foreground' : 'text-muted-foreground hover:text-foreground'}`}
+            className={`relative z-10 px-4 py-1 text-xs font-medium rounded-full ${
+              !isRelated ? 'text-foreground' : 'text-muted-foreground hover:text-foreground'
+            }`}
           >
             General
           </button>
@@ -443,7 +509,9 @@ export default function NewsSection({ coin, preferredCoins = [], isStock = false
                   <div className="text-muted-foreground">No news found.</div>
                 ) : (
                   <>
-                    {displayRelatedNews.map((n, i) => renderNewsItem(n, i + (relatedPage - 1) * PAGE_SIZE, true, 'related-'))}
+                    {displayRelatedNews.map((n, i) =>
+                      renderNewsItem(n, i + (relatedPage - 1) * PAGE_SIZE, true, 'related-')
+                    )}
                     <Pagination
                       current={relatedPage}
                       total={relatedTotalPages}
@@ -461,7 +529,9 @@ export default function NewsSection({ coin, preferredCoins = [], isStock = false
                   <div className="text-muted-foreground">No news found.</div>
                 ) : (
                   <>
-                    {displayGeneralNews.map((n, i) => renderNewsItem(n, i + (generalPage - 1) * PAGE_SIZE, false, 'general-'))}
+                    {displayGeneralNews.map((n, i) =>
+                      renderNewsItem(n, i + (generalPage - 1) * PAGE_SIZE, false, 'general-')
+                    )}
                     <Pagination
                       current={generalPage}
                       total={generalTotalPages}
