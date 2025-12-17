@@ -232,7 +232,8 @@ def _infer_stage_from_history(messages: List[Dict[str, str]]) -> str:
         "safeguard uses a score",
         "safeguard social media score",
         "looks like today",
-        "continue and see what's happening in the news"  # 前端 Response2 后添加的跟进消息
+        "continue and see what's happening in the news",  # legacy front-end follow-up prompt
+        "would you like to continue",  # current front-end follow-up prompt
     ]
     
     # 🔥 新增：检查倒数第二条消息是否是 Response2
@@ -771,9 +772,9 @@ def generate_chat_reply_new(messages: List[Dict[str, str]]) -> Optional[Dict[str
     # 🔥 Response2 之后 → Response3
     if stage == "SOCIAL_CONTEXT":
         # 检查是否是继续命令
-        if _normalize(last_msg) in ["continue", "next", "go", "yes", "proceed", "let's go", "okay", "ok"]:
-            print(f"[DEBUG] After social context, moving to Response4 (ask login) for asset: {last_asset}")
-            return _build_response4_ask_login(last_asset)
+        if _normalize(last_msg) in ["continue", "next", "go", "yes", "show news", "proceed", "let's go", "okay", "ok"]:
+            print(f"[DEBUG] Transitioning to Response3 for asset: {last_asset}")
+            return _build_response3_to_news(last_asset)
         
         # 等待用户确认
         return {

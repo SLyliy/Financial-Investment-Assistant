@@ -292,7 +292,20 @@ export default function LandingChat_new() {
 
       }
 
-      // News output removed
+      if (isResponse3) {
+        console.log('[LandingChat] Response3 detected, showing news');
+        setInsight(null);
+        setShowNews(true);
+
+        if (response.asset) {
+          const assetName = response.asset;
+          setSelectedAsset({
+            symbol: extractSymbol(assetName),
+            name: assetName,
+            category: getAssetCategory(assetName),
+          });
+        }
+      }
 
       // 🔥 Response4a: 导航到登录页面
       if (response?.type === 'response4_navigate_login') {
@@ -356,7 +369,7 @@ export default function LandingChat_new() {
       if (isResponse2) {
         botMessages.push({
           role: 'assistant',
-          text: "Would you like to continue and see what's happening in the news?",
+          text: 'Would you like to continue?',
           chips: [{ label: 'Continue', icon: '→' }],
         });
       }
