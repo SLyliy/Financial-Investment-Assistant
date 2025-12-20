@@ -249,16 +249,16 @@ export default function NewsSection({ coin, preferredCoins = [], isStock = false
   generalNews = sortByTimeDesc(generalNews);
   // Demo users only section: 
   if (userMode === "demo") {
-    if (relatedNews.length > 5) {
-      relatedNews = relatedNews.slice(1, 6);
+    if (relatedNews.length > 6) {
+      relatedNews = relatedNews.slice(1, 7);
 
     }
-    if (generalNews.length > 5) {
-      generalNews = generalNews.slice(1, 6);
+    if (generalNews.length > 6) {
+      generalNews = generalNews.slice(1, 7);
     }
   }
-  const hasMoreRelated = userMode === "demo" && relatedNews.length >= 5;
-  const hasMoreGeneral = userMode === "demo" && generalNews.length >= 5;
+  const hasMoreRelated = userMode === "demo" && relatedNews.length >= 6;
+  const hasMoreGeneral = userMode === "demo" && generalNews.length >= 6;
 
   //
   const relatedTotalPages = Math.max(1, Math.ceil(relatedNews.length / PAGE_SIZE));
@@ -271,7 +271,7 @@ export default function NewsSection({ coin, preferredCoins = [], isStock = false
     setExpandedNews(prev => ({ ...prev, [idx]: !prev[idx] }));
   };
 
-  const renderNewsItem = (n, i, isRelevant = false, keyPrefix = '') => {
+  const renderNewsItem = (n, i, isRelevant = false, keyPrefix = '', locked = false) => {
     const isLongSource = n.source && n.source.split(' ').length > 6;
     const key = `${keyPrefix}${i}`;
 
@@ -300,67 +300,134 @@ export default function NewsSection({ coin, preferredCoins = [], isStock = false
     };
 
     return (
-      <div key={key} className="pb-3 mb-3 border-b border-border last:border-b-0 last:mb-0 last:pb-0">
-        <div className="flex items-start gap-2 mb-2 flex-wrap">
-          <div className="flex items-center gap-2 flex-1 min-w-0">
-            <span className="text-sm font-semibold text-primary truncate" title={n.source}>
-              Source: {expandedNews[key] || !isLongSource ? n.source : getFirstWords(n.source, 6)}
-            </span>
-          </div>
-          <div className="flex items-center gap-2 flex-shrink-0">
-            <Clock className="h-3 w-3 text-muted-foreground" />
-            <span className="text-xs text-muted-foreground whitespace-nowrap">
-              {getRelativeTime(n.time)}
-            </span>
-            {isRelevant && (
-              <span className="text-xs font-semibold px-2 py-0.5 rounded-md whitespace-nowrap bg-green-500/20 text-green-600 dark:text-green-400">
-                Relevant
-              </span>
+      // <div key={key} className="pb-3 mb-3 border-b border-border last:border-b-0 last:mb-0 last:pb-0">
+      //   <div className="flex items-start gap-2 mb-2 flex-wrap">
+      //     <div className="flex items-center gap-2 flex-1 min-w-0">
+      //       <span className="text-sm font-semibold text-primary truncate" title={n.source}>
+      //         Source: {expandedNews[key] || !isLongSource ? n.source : getFirstWords(n.source, 6)}
+      //       </span>
+      //     </div>
+      //     <div className="flex items-center gap-2 flex-shrink-0">
+      //       <Clock className="h-3 w-3 text-muted-foreground" />
+      //       <span className="text-xs text-muted-foreground whitespace-nowrap">
+      //         {getRelativeTime(n.time)}
+      //       </span>
+      //       {isRelevant && (
+      //         <span className="text-xs font-semibold px-2 py-0.5 rounded-md whitespace-nowrap bg-green-500/20 text-green-600 dark:text-green-400">
+      //           Relevant
+      //         </span>
+      //       )}
+      //       {n.sentiment && (
+      //         <span className={`px-2 py-0.5 rounded-md text-xs font-semibold text-white ${getSentimentColor(n.sentiment)}`}>
+      //           {formatSentimentLabel(n.sentiment)}
+      //         </span>
+      //       )}
+      //     </div>
+      //   </div>
+
+      //   {/* Authors */}
+      //   {n.authors && formatAuthors(n.authors) && (
+      //     <div className="text-xs text-muted-foreground mb-1">
+      //       By {formatAuthors(n.authors)}
+      //     </div>
+      //   )}
+
+      //   {/* Title/Headline */}
+      //   <div className="inline-flex gap-x-2 text-sm font-medium text-foreground leading-relaxed items-center">
+      //     <Newspaper className="h-4 w-4 text-primary flex-shrink-0" />
+      //     {n.url ? (
+      //       <a href={n.url} target="_blank" rel="noopener noreferrer" className="text-primary hover:underline inline-flex items-center gap-1">
+      //         {n.headline}
+      //       </a>
+      //     ) : n.headline}
+      //   </div>
+
+      //   {/* Summary */}
+      //   {n.summary && (
+      //     <div className="text-xs text-muted-foreground leading-relaxed">
+      //       {n.summary}
+      //     </div>
+      //   )}
+      // </div>
+
+        <div
+          key={key}
+          className={[
+            "pb-3 mb-3 border-b border-border last:border-b-0 last:mb-0 last:pb-0",
+            locked ? "relative overflow-hidden rounded-lg" : ""
+          ].join(" ")}
+        >
+          {/* Blurred/dimmed content */}
+          <div className={locked ? "pointer-events-none select-none blur-sm opacity-40" : ""}>
+            <div className="flex items-start gap-2 mb-2 flex-wrap">
+              <div className="flex items-center gap-2 flex-1 min-w-0">
+                <span className="text-sm font-semibold text-primary truncate" title={n.source}>
+                  Source: {expandedNews[key] || !isLongSource ? n.source : getFirstWords(n.source, 6)}
+                </span>
+              </div>
+              <div className="flex items-center gap-2 flex-shrink-0">
+                <Clock className="h-3 w-3 text-muted-foreground" />
+                <span className="text-xs text-muted-foreground whitespace-nowrap">
+                  {getRelativeTime(n.time)}
+                </span>
+                {isRelevant && (
+                  <span className="text-xs font-semibold px-2 py-0.5 rounded-md whitespace-nowrap bg-green-500/20 text-green-600 dark:text-green-400">
+                    Relevant
+                  </span>
+                )}
+                {n.sentiment && (
+                  <span className={`px-2 py-0.5 rounded-md text-xs font-semibold text-white ${getSentimentColor(n.sentiment)}`}>
+                    {formatSentimentLabel(n.sentiment)}
+                  </span>
+                )}
+              </div>
+            </div>
+
+            {n.authors && formatAuthors(n.authors) && (
+              <div className="text-xs text-muted-foreground mb-1">
+                By {formatAuthors(n.authors)}
+              </div>
             )}
-            {n.sentiment && (
-              <span className={`px-2 py-0.5 rounded-md text-xs font-semibold text-white ${getSentimentColor(n.sentiment)}`}>
-                {formatSentimentLabel(n.sentiment)}
-              </span>
+
+            <div className="inline-flex gap-x-2 text-sm font-medium text-foreground leading-relaxed items-center">
+              <Newspaper className="h-4 w-4 text-primary flex-shrink-0" />
+              {/* Disable link if locked */}
+              {!locked && n.url ? (
+                <a href={n.url} target="_blank" rel="noopener noreferrer" className="text-primary hover:underline inline-flex items-center gap-1">
+                  {n.headline}
+                </a>
+              ) : (
+                <span className="text-primary">{n.headline}</span>
+              )}
+            </div>
+
+            {n.summary && (
+              <div className="text-xs text-muted-foreground leading-relaxed">
+                {n.summary}
+              </div>
             )}
           </div>
+
+          {/* Overlay message */}
+          {locked && (
+            <div className="absolute inset-0 flex items-center justify-center">
+              <div className="mx-3 rounded-lg border border-border bg-background/90 px-4 py-3 text-center shadow-sm">
+                <div className="text-sm font-semibold text-foreground">
+                  🔒 Additional news is available to Premium Only
+                </div>
+                <div className="text-xs text-muted-foreground mt-1">
+                  Upgrade to unlock the full feed.
+                </div>
+              </div>
+            </div>
+          )}
         </div>
+);
 
-        {/* Authors */}
-        {n.authors && formatAuthors(n.authors) && (
-          <div className="text-xs text-muted-foreground mb-1">
-            By {formatAuthors(n.authors)}
-          </div>
-        )}
-
-        {/* Title/Headline */}
-        <div className="inline-flex gap-x-2 text-sm font-medium text-foreground leading-relaxed items-center">
-          <Newspaper className="h-4 w-4 text-primary flex-shrink-0" />
-          {n.url ? (
-            <a href={n.url} target="_blank" rel="noopener noreferrer" className="text-primary hover:underline inline-flex items-center gap-1">
-              {n.headline}
-            </a>
-          ) : n.headline}
-        </div>
-
-        {/* Summary */}
-        {n.summary && (
-          <div className="text-xs text-muted-foreground leading-relaxed">
-            {n.summary}
-          </div>
-        )}
-      </div>
-    );
   };
 
   const Pagination = ({ current, total, onChange, inputValue, setInput, totalItems }) => {
-    // console.log("Pagination");
-    // console.log(current);
-    // console.log(total);
-    // console.log(onChange);
-    // console.log(inputValue);
-    // console.log(setInput);
-    // console.log(totalItems);
-    // console.log("Pagination End");
+
     const goPrev = () => onChange(Math.max(1, current - 1));
     const goNext = () => onChange(Math.min(total, current + 1));
     const commitInput = (raw) => {
@@ -470,7 +537,22 @@ export default function NewsSection({ coin, preferredCoins = [], isStock = false
                   <div className="text-muted-foreground">No news found.</div>
                 ) : (
                   <>
-                    {displayRelatedNews.map((n, i) => renderNewsItem(n, i + (relatedPage - 1) * PAGE_SIZE, true, 'related-'))}
+                    {displayRelatedNews.map((n, i) => {
+                      console.log("i: ");
+                      console.log(i);                     
+                      // const locked = userMode === "demo" && hasMoreRelated && i === 5;
+                      const locked = userMode === "demo" && hasMoreRelated &&  i + (relatedPage - 1) * PAGE_SIZE === 5;
+
+                      console.log("Locked: ");
+                      console.log(locked);
+                      console.log("i + (relatedPage - 1) * PAGE_SIZE");
+                      console.log(i + (relatedPage - 1) * PAGE_SIZE);
+                      console.log("relatedpage:");
+                      console.log(relatedPage);
+                      return renderNewsItem(n, i + (relatedPage - 1) * PAGE_SIZE, true, 'related-', locked);
+                    }
+                      
+                      )}
                     <Pagination
                       current={relatedPage}
                       total={relatedTotalPages}
@@ -479,7 +561,7 @@ export default function NewsSection({ coin, preferredCoins = [], isStock = false
                       setInput={setRelatedInput}
                       totalItems={relatedNews.length}
                     />
-                     {hasMoreRelated && <DemoLockedNotice />}
+                     {/* {hasMoreRelated && <DemoLockedNotice />} */}
                   </>
                 )}
               </div>
