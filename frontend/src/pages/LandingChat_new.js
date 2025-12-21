@@ -22,7 +22,7 @@ function MessageBubble({ role, text, children }) {
   // ✅ AI气泡：固定最大宽度，可以断词和换行
   const bubbleBase = isUser
     ? 'inline-block px-6 py-4 rounded-[26px] text-base leading-relaxed shadow-[0_18px_45px_rgba(5,8,20,0.55)] transition-all duration-300'
-    : 'w-fit max-w-[88%] md:max-w-[76%] lg:max-w-[64%] px-6 py-4 rounded-[26px] text-base leading-relaxed shadow-[0_18px_45px_rgba(5,8,20,0.55)] transition-all duration-300';
+    : 'w-full max-w-full px-6 py-4 rounded-[26px] text-base leading-relaxed shadow-[0_18px_45px_rgba(5,8,20,0.55)] transition-all duration-300';
 
   const bubbleStyles = isUser
     ? 'bg-white/[0.06] text-gray-100 border border-white/[0.10] backdrop-blur'
@@ -673,7 +673,7 @@ export default function LandingChat_new() {
                           </ul>
                         )}
                         {msg.chips && (
-                          <div className="mt-4 flex flex-nowrap gap-2 overflow-x-auto pb-1">
+                          <div className="mt-4 flex flex-nowrap gap-2 w-full overflow-x-auto pb-1">
                             {msg.chips.map((chip, chipIdx) => (
                               <button
                                 key={`${chip.label}-${chipIdx}`}

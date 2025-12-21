@@ -81,26 +81,6 @@ OTHER_FEATURE_CHIPS = [
     {"key": "ai_chat", "label": "Try AI Chat", "icon": "🤖", "action": "navigate", "path": "/ai-chat"},
 ]
 
-RESPONSE5_ENCOURAGE_PROFILE_OPTIONS = [
-    "Same information can be interpreted differently by different people.\n"
-    "To present the content more clearly, we'd like to briefly understand your perspective.",
-    "To place the content in better context, we can gather a bit of information about your approach.",
-    "This application aims to present information through different perspectives rather than a single view.\n"
-    "You can create a short profile to enable this.",
-    "Understanding your preferences and approach briefly can help us present the content more appropriately.",
-    "You can create a short profile so the content can be presented in a way that fits you better.",
-]
-
-RESPONSE6_PROFILE_STAGE_MESSAGE = (
-    "At this stage, the user answers a set of questions designed to build their profile.\n"
-    "These questions aim to understand the user's risk perception and behavioral tendencies.\n\n"
-    "Based on the responses, the user is categorized as:\n"
-    "low risk-inclined, moderate risk-inclined, or high risk-inclined.\n\n"
-    "This categorization:\n"
-    "- Does not make decisions,\n"
-    "- Is used solely to present content in a more relevant way."
-)
-
 # ----------------------------------------
 # HELPERS
 # ----------------------------------------
@@ -167,18 +147,6 @@ def _infer_stage_from_history(messages: List[Dict[str, str]]) -> str:
     last_a = _normalize(last_assistant_msg.get("content", "") or "")
     
     print(f"[DEBUG] Last assistant message (normalized): {last_a[:100]}")
-
-    # 🔥 按优先级检查（从最具体到最模糊）
-
-    # 1. Profile QA stage
-    if "answers a set of questions designed to build their profile" in last_a:
-        print(f"[DEBUG] Detected stage: PROFILE_QA")
-        return "PROFILE_QA"
-
-    # 2. Encourage profile
-    if "create a short profile" in last_a or "understanding your preferences" in last_a:
-        print(f"[DEBUG] Detected stage: ENCOURAGE_PROFILE")
-        return "ENCOURAGE_PROFILE"
 
     # 🔥 3. Response4.1 - 其他功能询问
     other_features_keywords = [
@@ -738,34 +706,6 @@ def _build_response4_show_chart(asset: Optional[str]) -> Dict[str, Any]:
     return payload
 
 
-def _build_response5_encourage_profile() -> Dict[str, Any]:
-    return {
-        "success": True,
-        "source": "rule_based_v1",
-        "type": "response5_encourage_profile",
-        "reply": random.choice(RESPONSE5_ENCOURAGE_PROFILE_OPTIONS),
-        "cta": "Would you like to create a short profile now?",
-        "actions": [
-            {"key": "start_profile", "label": "Create Profile"},
-            {"key": "skip_profile", "label": "Not Now"},
-        ],
-    }
-
-
-def _build_response6_profile_stage() -> Dict[str, Any]:
-    return {
-        "success": True,
-        "source": "rule_based_v1",
-        "type": "response6_profile_creation_stage",
-        "reply": RESPONSE6_PROFILE_STAGE_MESSAGE,
-        "next_question": {
-            "id": "q1",
-            "text": "In general, how do you feel about short-term price swings?",
-            "options": ["Uncomfortable", "Neutral", "Comfortable"],
-        },
-    }
-
-
 # ----------------------------------------
 # MAIN ENTRY
 # ----------------------------------------
@@ -795,7 +735,7 @@ def generate_chat_reply_new(messages: List[Dict[str, str]]) -> Optional[Dict[str
             return _build_response1(unclear=True)
         return _build_response1(unclear=False)
 
-    # 🔥 关键修复：在特定阶段优先处理 yes/no 回复，避免被误识别为资产
+    # 关键修复：在特定阶段优先处理 yes/no 回复，避免被误识别为资产
     # ASK_LOGIN 阶段的 yes/no 处理
     if stage == "ASK_LOGIN":
         if _is_affirm(last_msg):
@@ -904,28 +844,12 @@ def generate_chat_reply_new(messages: List[Dict[str, str]]) -> Optional[Dict[str
         if _is_affirm(last_msg):
             return _build_response4_show_chart(last_asset)
         if _is_decline(last_msg):
-            return _build_response5_encourage_profile()
-        return _build_response4_invite_chart(last_asset)
-
-    # Response5 - Encourage profile
-    if stage == "ENCOURAGE_PROFILE":
-        if _is_affirm(last_msg):
-            return _build_response6_profile_stage()
-        if _is_decline(last_msg):
             return {
                 "success": True,
                 "type": "conversation_end",
                 "reply": "No problem! Feel free to explore more or ask another question."
             }
-        return _build_response5_encourage_profile()
-
-    # Response6 - Profile QA
-    if stage == "PROFILE_QA":
-        return {
-            "success": True,
-            "type": "profile_qa_mock",
-            "reply": "Got it! I've recorded your answer. (Next question would follow here)"
-        }
+        return _build_response4_invite_chart(last_asset)
 
     # Fallback
     return _build_response1(unclear=True)
