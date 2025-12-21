@@ -57,12 +57,12 @@ RESPONSE3_NEWS_TRANSITION_OPTIONS = [
     "Let's now review the news driving this sentiment together.",
 ]
 
-# 🔥 Response4: 询问用户是否要登录
+# 🔥 Response4: 询问用户是否要探索更多
 RESPONSE4_ASK_LOGIN_OPTIONS = [
-    "I hope this overview was helpful! To unlock more personalized insights and save your preferences, you can log in to your account.",
-    "That's a quick look at the current market sentiment. Would you like to log in to access more features and personalized analysis?",
-    "Now you have a clearer picture of the market. Logging in will give you access to more tools and customized content.",
-    "This is just a glimpse of what we offer. Log in to explore deeper insights and track your favorite assets.",
+    "Want to explore more tools and insights? I can take you to the Dashboard.",
+    "Ready to dig deeper? Let's jump to the Dashboard for more views.",
+    "Would you like to explore more features on the Dashboard?",
+    "We can continue to the Dashboard to explore more insights. Want to go?",
 ]
 
 # 🔥 Response4.1: 用户选择否后，询问是否要使用其他功能
@@ -75,7 +75,7 @@ RESPONSE4_1_OTHER_FEATURES_OPTIONS = [
 
 # 🔥 其他功能选项
 OTHER_FEATURE_CHIPS = [
-    {"key": "dashboard", "label": "Go to Dashboard", "icon": "📊", "action": "navigate", "path": "/dashboard"},
+    {"key": "dashboard", "label": "Go to Dashboard", "icon": "📊", "action": "navigate", "path": "/"},
     {"key": "calendar", "label": "View Calendar", "icon": "📅", "action": "navigate", "path": "/calendar"},
     {"key": "new_asset", "label": "Ask about another asset", "icon": "🔄", "action": "restart"},
     {"key": "ai_chat", "label": "Try AI Chat", "icon": "🤖", "action": "navigate", "path": "/ai-chat"},
@@ -160,13 +160,13 @@ def _infer_stage_from_history(messages: List[Dict[str, str]]) -> str:
         print(f"[DEBUG] Detected stage: OTHER_FEATURES")
         return "OTHER_FEATURES"
 
-    # 🔥 4. Response4 - 登录询问
+    # 🔥 4. Response4 - Explore more/Dashboard
     login_keywords = [
-        "would you like to log in",
-        "log in to your account",
-        "log in to access more features",
-        "logging in will give you access",
-        "log in to explore deeper"
+        "explore more",
+        "jump to the dashboard",
+        "explore features on the dashboard",
+        "go to the dashboard",
+        "continue to the dashboard"
     ]
     if any(keyword in last_a for keyword in login_keywords):
         print(f"[DEBUG] Detected stage: ASK_LOGIN")
@@ -611,18 +611,18 @@ def _build_response3_to_news(asset: Optional[str]) -> Dict[str, Any]:
     return payload
 
 
-# 🔥 Response4: 询问用户是否要登录
+# 🔥 Response4: 询问用户是否要探索更多
 def _build_response4_ask_login(asset: Optional[str]) -> Dict[str, Any]:
     """
-    构建 Response4：新闻展示后询问用户是否要登录
+    构建 Response4：新闻展示后询问用户是否要继续探索
     
-    前端会根据 type="response4_ask_login" 显示登录询问和 Yes/No 按钮
+    前端会根据 type="response4_ask_login" 显示探索询问和 Yes/No 按钮
     
     Args:
         asset: 当前讨论的资产名称
         
     Returns:
-        包含登录询问和操作按钮的响应
+        包含探索询问和操作按钮的响应
     """
     msg = random.choice(RESPONSE4_ASK_LOGIN_OPTIONS)
     
@@ -631,10 +631,10 @@ def _build_response4_ask_login(asset: Optional[str]) -> Dict[str, Any]:
         "source": "rule_based_v1",
         "type": "response4_ask_login",
         "reply": msg,
-        "cta": "Would you like to log in?",
+        "cta": "Would you like to explore more on the Dashboard?",
         "actions": [
-            {"key": "login", "label": "Yes, Log In", "icon": "✓", "action": "navigate", "path": "/login"},
-            {"key": "skip_login", "label": "No, Thanks", "icon": "✗", "action": "continue"},
+            {"key": "go_dashboard", "label": "Go to Dashboard", "icon": "✓", "action": "navigate", "path": "/"},
+            {"key": "maybe_later", "label": "Maybe Later", "icon": "✗", "action": "continue"},
         ],
     }
     
@@ -742,10 +742,10 @@ def generate_chat_reply_new(messages: List[Dict[str, str]]) -> Optional[Dict[str
             return {
                 "success": True,
                 "source": "rule_based_v1",
-                "type": "response4_navigate_login",
-                "reply": "Great! Redirecting you to the login page...",
+                "type": "response4_navigate_dashboard",
+                "reply": "Great! Redirecting you to the Dashboard...",
                 "action": "navigate",
-                "path": "/login"
+                "path": "/dashboard"
             }
         if _is_decline(last_msg):
             print(f"[DEBUG] User declined login, showing other features for asset: {last_asset}")

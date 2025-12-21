@@ -302,10 +302,10 @@ export default function LandingChat_new() {
         }
       }
 
-      // 🔥 Response4a: 导航到登录页面
-      if (response?.type === 'response4_navigate_login') {
-        console.log('[LandingChat] Response4 navigate login detected!', response);
-        const navPath = response?.path || '/login';
+      // 🔥 Response4a: 导航到 Dashboard
+      if (response?.type === 'response4_navigate_dashboard' || response?.type === 'response4_navigate_login') {
+        console.log('[LandingChat] Response4 navigate dashboard detected!', response);
+        const navPath = response?.path || '/';
         setTimeout(() => {
           console.log('[LandingChat] Now navigating to:', navPath);
           navigate(navPath);
@@ -513,10 +513,14 @@ export default function LandingChat_new() {
       sendMessage('no');
       return;
     }
+    if (term === 'Maybe Later') {
+      sendMessage('no');
+      return;
+    }
 
     if (term === 'Go to Dashboard') {
-      console.log('[LandingChat] Go to Dashboard clicked - navigating to /dashboard');
-      navigate('/dashboard');
+      console.log('[LandingChat] Go to Dashboard clicked - navigating to /');
+      navigate('/');
       return;
     }
     if (term === 'View Calendar') {
