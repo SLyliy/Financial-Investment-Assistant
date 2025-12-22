@@ -18,11 +18,11 @@ function MessageBubble({ role, text, children }) {
   const hasText = Boolean(text && String(text).trim().length > 0);
   const isCardOnly = !isUser && !hasText && Boolean(children);
 
-  // ✅ 用户气泡：自适应宽度，不强制断词
-  // ✅ AI气泡：固定最大宽度，可以断词和换行
-  const bubbleBase = isUser
-    ? 'inline-block px-6 py-4 rounded-[26px] text-base leading-relaxed shadow-[0_18px_45px_rgba(5,8,20,0.55)] transition-all duration-300'
-    : 'w-full max-w-full px-6 py-4 rounded-[26px] text-base leading-relaxed shadow-[0_18px_45px_rgba(5,8,20,0.55)] transition-all duration-300';
+  // 用户与 AI 分别固定宽度（用户 500px，AI 800px），在小屏时退化为 90% 容器宽
+  const bubbleBaseUser =
+    'w-full max-w-[90%] md:w-[500px] md:max-w-[500px] md:min-w-[500px] px-6 py-4 rounded-[26px] text-base leading-relaxed whitespace-pre-wrap break-words shadow-[0_18px_45px_rgba(5,8,20,0.55)] transition-all duration-300';
+  const bubbleBaseAI =
+    'w-full max-w-[90%] md:w-[800px] md:max-w-[800px] md:min-w-[800px] px-6 py-4 rounded-[26px] text-base leading-relaxed whitespace-pre-wrap break-words shadow-[0_18px_45px_rgba(5,8,20,0.55)] transition-all duration-300';
 
   const bubbleStyles = isUser
     ? 'bg-white/[0.06] text-gray-100 border border-white/[0.10] backdrop-blur'
@@ -31,7 +31,7 @@ function MessageBubble({ role, text, children }) {
 
   return (
     <div className={`flex ${isUser ? 'justify-end' : 'justify-start'} mb-6`}>
-      <div className={`flex items-start gap-3 ${isUser ? 'flex-row-reverse' : ''}`}>
+      <div className={`flex items-start gap-3 max-w-[900px] ${isUser ? 'flex-row-reverse' : ''}`}>
         {!isUser && (
           <div className="w-11 h-11 rounded-3xl bg-white/10 border border-white/20 flex items-center justify-center shadow-inner shadow-blue-900/40 backdrop-blur">
             <FaRobot className="text-lg text-white" />
@@ -39,9 +39,13 @@ function MessageBubble({ role, text, children }) {
         )}
 
         <div
-          className={`${isCardOnly ? 'w-full max-w-[95%] md:max-w-[90%] lg:max-w-[82%]' : bubbleBase} ${
-            isCardOnly ? 'bg-transparent border-0 shadow-none p-0' : bubbleStyles
-          }`}
+          className={`self-start ${
+            isCardOnly
+              ? `${bubbleBaseAI} bg-transparent border-0 shadow-none p-0 whitespace-pre-wrap break-words`
+              : isUser
+                ? bubbleBaseUser
+                : bubbleBaseAI
+          } ${isCardOnly ? '' : bubbleStyles}`}
         >
           {hasText ? text : null}
           {children}
@@ -76,7 +80,7 @@ function SentimentMiniCard({ card }) {
   const articlesText = card?.articles_text || String(articles);
 
   return (
-    <div className="w-full max-w-[520px] rounded-2xl border border-white/10 bg-white/[0.06] backdrop-blur px-5 py-4 shadow-[0_18px_45px_rgba(5,8,20,0.45)]">
+    <div className="w-full rounded-2xl border border-white/10 bg-white/[0.06] backdrop-blur px-5 py-4 shadow-[0_18px_45px_rgba(5,8,20,0.45)]">
       <div className="flex items-center justify-between gap-4">
         <div className="text-white font-semibold text-lg tracking-wide">{symbol}</div>
         <div className="flex items-center gap-2 text-sm">
@@ -128,7 +132,7 @@ function SentimentCard({ card }) {
     trendIcon === 'up' ? 'text-green-400' : trendIcon === 'down' ? 'text-red-400' : 'text-white/55';
 
   return (
-    <div className="w-full max-w-[780px] rounded-[28px] bg-gradient-to-br from-[#2d4a9e] via-[#1e2a5e] to-[#0f1629] px-8 py-7 shadow-[0_26px_70px_rgba(5,8,20,0.60)]">
+    <div className="w-full rounded-[28px] bg-gradient-to-br from-[#2d4a9e] via-[#1e2a5e] to-[#0f1629] px-8 py-7 shadow-[0_26px_70px_rgba(5,8,20,0.60)]">
       <div className="flex items-center justify-between gap-4">
         <div className="text-white font-semibold text-xl tracking-wide">{symbol}</div>
         <div className="flex items-center gap-2 text-sm">
@@ -334,19 +338,37 @@ export default function LandingChat_new() {
 
       // 1. 主要回复文本
       if (response?.reply) {
-        botMessages.push({
+        const msgPayload = {
           role: 'assistant',
           text: response.reply,
-        });
+        };
+        // 如果后端附带 chips（例如首句识别资产时的 Continue 按钮），一起渲染
+        if (response?.chips) {
+          msgPayload.chips = response.chips.map((c) => ({
+            label: c.label,
+            icon: c.icon || '',
+            action: c.action,
+            path: c.path,
+            asset: c.asset,
+          }));
+        }
+        botMessages.push(msgPayload);
       }
 
-      if (isResponse3 && Array.isArray(response.news) && response.news.length) {
+      if (Array.isArray(response.news)) {
         const topNews = response.news.slice(0, 3);
-        botMessages.push({
-          role: 'assistant',
-          text: 'Latest news:',
-          newsItems: topNews,
-        });
+        if (topNews.length) {
+          botMessages.push({
+            role: 'assistant',
+            text: 'Latest news:',
+            newsItems: topNews,
+          });
+        } else if (response.news_message) {
+          botMessages.push({
+            role: 'assistant',
+            text: response.news_message,
+          });
+        }
       }
 
       // 2. Asset chips (Response1.1)
@@ -482,8 +504,14 @@ export default function LandingChat_new() {
     if (canSend) sendMessage(input);
   };
 
-  const handleSuggestion = (term, action, path) => {
+  const handleSuggestion = (term, action, path, assetFromChip) => {
     console.log('[LandingChat] Clicked:', term, 'Action:', action, 'Path:', path);
+
+    if (action === 'continue_asset') {
+      const msg = `continue ${assetFromChip || ''}`.trim();
+      sendMessage(msg);
+      return;
+    }
 
     if (action === 'navigate' && path) {
       console.log('[LandingChat] Direct navigation to:', path);
@@ -518,8 +546,8 @@ export default function LandingChat_new() {
       return;
     }
 
-    if (term === 'Go to Dashboard') {
-      console.log('[LandingChat] Go to Dashboard clicked - navigating to /');
+    if (term === 'Go to Homepage' || term === 'Go to Dashboard') {
+      console.log('[LandingChat] Go to Homepage clicked - navigating to /');
       navigate('/');
       return;
     }
@@ -573,13 +601,13 @@ export default function LandingChat_new() {
             {/* Search bar */}
             <form
               onSubmit={handleSubmit}
-              className="w-full max-w-4xl rounded-[28px] border border-white/10 bg-white/[0.06] backdrop-blur px-6 py-5 flex items-center gap-3 shadow-[0_22px_60px_rgba(0,0,0,0.55)] mb-6"
+                className="w-full max-w-4xl rounded-[28px] border border-white/10 bg-white/[0.06] backdrop-blur px-6 py-5 flex items-center gap-3 shadow-[0_22px_60px_rgba(0,0,0,0.55)] mb-6"
             >
               <input
                 value={input}
                 onChange={(e) => setInput(e.target.value)}
                 placeholder="Try: Gold, Bitcoin, Ethereum..."
-                className="flex-1 outline-none text-white placeholder:text-white/40 text-lg bg-transparent"
+                    className="flex-1 outline-none text-white placeholder:text-white/40 text-lg bg-transparent min-w-0"
               />
               <button
                 type="submit"
@@ -682,7 +710,7 @@ export default function LandingChat_new() {
                               <button
                                 key={`${chip.label}-${chipIdx}`}
                                 type="button"
-                                onClick={() => handleSuggestion(chip.label, chip.action, chip.path)}
+                                onClick={() => handleSuggestion(chip.label, chip.action, chip.path, chip.asset)}
                                 className="shrink-0 px-4 py-2 rounded-full border border-white/12 bg-white/[0.05] text-white/90 hover:bg-white/[0.08] transition flex items-center gap-2 text-sm font-medium whitespace-nowrap"
                               >
                                 {chip.icon && <span className="text-base">{chip.icon}</span>}

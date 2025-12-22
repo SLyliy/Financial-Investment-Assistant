@@ -9,13 +9,53 @@ from typing import Any, Dict, List, Optional
 # ----------------------------------------
 # ASSET DEFINITIONS
 # ----------------------------------------
-ASSET_CHIPS = [
-    {"key": "gold", "label": "Gold", "icon": "G"},
-    {"key": "bitcoin", "label": "Bitcoin", "icon": "B"},
-    {"key": "ethereum", "label": "Ethereum", "icon": "E"},
-    {"key": "us stocks", "label": "US Stocks", "icon": "S"},
-    {"key": "indices", "label": "Indices", "icon": "I"},
+ALL_ASSETS = [
+    # 预设 5 个（用于 Response1.1 的按钮）
+    {"key": "gold", "label": "Gold", "ticker": "XAU/USD", "market": "futures", "icon": "G"},
+    {"key": "bitcoin", "label": "Bitcoin", "ticker": "BTC", "market": "crypto", "icon": "B"},
+    {"key": "ethereum", "label": "Ethereum", "ticker": "ETH", "market": "crypto", "icon": "E"},
+    {"key": "us stocks", "label": "US Stocks", "ticker": "GOOGL", "market": "stocks", "icon": "S"},
+    {"key": "indices", "label": "Indices", "ticker": "SPY", "market": "stocks", "icon": "I"},
+    # Expand assets - 可扩展资产（示例，后续可在此列表直接新增）
+    {"key": "00 token", "label": "00 Token - United States dollar", "ticker": "X:00USD", "market": "crypto"},
+    {"key": "1inch", "label": "1inch - United States dollar", "ticker": "X:1INCHUSD", "market": "crypto"},
+    {"key": "agilent", "label": "Agilent Technologies Inc.", "ticker": "A", "market": "stocks"},
+    {"key": "alcoa", "label": "Alcoa Corporation", "ticker": "AA", "market": "stocks"},
+    {"key": "apple", "label": "Apple Inc", "ticker": "AAPL", "market": "stocks"},
+    {"key": "aed-aud", "label": "United Arab Emirates dirham - Australian dollar", "ticker": "C:AEDAUD", "market": "forex"},
+    {"key": "aed-bhd", "label": "United Arab Emirates dirham - Bahraini dinar", "ticker": "C:AEDBHD", "market": "forex"},
 ]
+
+# 用户模糊输入时用于按钮的列表（保持预设 5 个）
+ASSET_CHIPS = [
+    {"key": a["key"], "label": a["label"], "icon": a.get("icon", "")}
+    for a in ALL_ASSETS[:5]
+]
+
+
+def _build_asset_maps() -> Dict[str, Dict[str, Dict[str, str]]]:
+    by_label: Dict[str, Dict[str, str]] = {}
+    by_key: Dict[str, Dict[str, str]] = {}
+    by_ticker: Dict[str, Dict[str, str]] = {}
+    by_name: Dict[str, Dict[str, str]] = {}
+    for a in ALL_ASSETS:
+        label = (a.get("label") or "").strip()
+        key = (a.get("key") or "").strip()
+        ticker = (a.get("ticker") or "").strip()
+        market = (a.get("market") or "").strip().lower()
+        if label:
+            by_label[label.lower()] = a
+            by_name[label.lower()] = a
+        if key:
+            by_key[key.lower()] = a
+        if ticker:
+            by_ticker[ticker.lower()] = a
+            by_ticker[ticker.lower().replace(":", "")] = a
+        a["market"] = market or "stocks"
+    return {"by_label": by_label, "by_key": by_key, "by_ticker": by_ticker, "by_name": by_name}
+
+
+_ASSET_MAPS = _build_asset_maps()
 
 # ----------------------------------------
 # RESPONSE TEMPLATES
@@ -76,7 +116,7 @@ RESPONSE4_1_OTHER_FEATURES_OPTIONS = [
 
 # 🔥 其他功能选项
 OTHER_FEATURE_CHIPS = [
-    {"key": "dashboard", "label": "Go to Dashboard", "icon": "📊", "action": "navigate", "path": "/"},
+    {"key": "dashboard", "label": "Go to Homepage", "icon": "📊", "action": "navigate", "path": "/"},
     {"key": "calendar", "label": "View Calendar", "icon": "📅", "action": "navigate", "path": "/calendar"},
     {"key": "new_asset", "label": "Ask about another asset", "icon": "🔄", "action": "restart"},
     {"key": "ai_chat", "label": "Try AI Chat", "icon": "🤖", "action": "navigate", "path": "/ai-chat"},
@@ -104,11 +144,18 @@ def _ambiguous_or_unstructured_(text: str) -> bool:
 
 def _extract_asset(text: str) -> Optional[str]:
     lowered = _normalize(text)
-    for chip in ASSET_CHIPS:
-        key = re.escape(chip["key"])
-        label = re.escape(chip["label"].lower())
-        if re.search(rf"\b{key}\b", lowered) or re.search(rf"\b{label}\b", lowered):
-            return chip["label"]
+    # 先在全部资产中查找（精确匹配 key/label/ticker）
+    for a in ALL_ASSETS:
+        key = (a.get("key") or "").lower()
+        label = (a.get("label") or "").lower()
+        ticker = (a.get("ticker") or "").lower().replace(":", "")
+        if key and re.search(rf"\b{re.escape(key)}\b", lowered):
+            return a["label"]
+        if label and re.search(rf"\b{re.escape(label)}\b", lowered):
+            return a["label"]
+        if ticker and len(ticker) >= 2:
+            if re.search(rf"\b{re.escape(ticker)}\b", lowered.replace(" ", "")):
+                return a["label"]
 
     def similar(a: str, b: str) -> bool:
         if abs(len(a) - len(b)) > 2:
@@ -116,9 +163,11 @@ def _extract_asset(text: str) -> Optional[str]:
         diff = sum(x != y for x, y in zip(a, b))
         return diff <= 2
 
-    for chip in ASSET_CHIPS:
-        if similar(lowered, chip["key"]) or similar(lowered, chip["label"].lower()):
-            return chip["label"]
+    # 模糊匹配（key/label）
+    for a in ALL_ASSETS:
+        if similar(lowered, (a.get("key") or "").lower()) or similar(lowered, (a.get("label") or "").lower()):
+            return a["label"]
+
     return None
 
 
@@ -172,11 +221,6 @@ def _infer_stage_from_history(messages: List[Dict[str, str]]) -> str:
     if any(keyword in last_a for keyword in login_keywords):
         print(f"[DEBUG] Detected stage: ASK_LOGIN")
         return "ASK_LOGIN"
-
-    # 5. Invite chart (old Response4 - 可选保留)
-    if "reflected on the chart" in last_a or "would you like to see how this is reflected" in last_a:
-        print(f"[DEBUG] Detected stage: INVITE_CHART")
-        return "INVITE_CHART"
 
     # 6. 🔥 Response3 - 新闻过渡
     news_keywords = [
@@ -269,7 +313,7 @@ def _is_decline(text: str) -> bool:
 # ----------------------------------------
 # BUILDERS
 # ----------------------------------------
-def _build_response1(unclear: bool) -> Dict[str, Any]:
+def _build_response1(unclear: bool, add_continue: bool = False, asset: Optional[str] = None) -> Dict[str, Any]:
     template = RESPONSE1_1_PROMPT if unclear else random.choice(RESPONSE1_TEMPLATES)
     payload: Dict[str, Any] = {
         "success": True,
@@ -279,6 +323,14 @@ def _build_response1(unclear: bool) -> Dict[str, Any]:
     }
     if unclear:
         payload["assets"] = ASSET_CHIPS
+    if add_continue:
+        chip: Dict[str, Any] = {"label": "Continue", "icon": "→"}
+        if asset:
+            chip["action"] = "continue_asset"
+            chip["asset"] = asset
+        payload["chips"] = [chip]
+    if asset:
+        payload["asset"] = asset
     return payload
 
 
@@ -286,23 +338,8 @@ _POSITIVE_THRESHOLD = 0.15
 _NEGATIVE_THRESHOLD = -0.15
 
 
-_ASSET_LABEL_TO_TICKER = {
-    "bitcoin": "BTC",
-    "ethereum": "ETH",
-    # Use a representative mega-cap for the broad "US Stocks" chip.
-    "us stocks": "GOOGL",
-    # Best-effort; depends on what exists in the mock feed.
-    "indices": "SPY",
-    "gold": "XAUUSD",
-}
-
-_ASSET_LABEL_TO_MARKET = {
-    "bitcoin": "crypto",
-    "ethereum": "crypto",
-    "us stocks": "stocks",
-    "indices": "stocks",
-    "gold": "forex",
-}
+_ASSET_LABEL_TO_TICKER = {lbl: info.get("ticker", "") for lbl, info in _ASSET_MAPS["by_label"].items()}
+_ASSET_LABEL_TO_MARKET = {lbl: info.get("market", "stocks") for lbl, info in _ASSET_MAPS["by_label"].items()}
 
 
 def _asset_to_ticker(asset: str) -> str:
@@ -311,9 +348,16 @@ def _asset_to_ticker(asset: str) -> str:
         return ""
 
     lowered = raw.lower().strip()
+    # 先按标签映射
     mapped = _ASSET_LABEL_TO_TICKER.get(lowered)
     if mapped:
         return mapped.upper()
+
+    # 再按 ticker 直接反查（跳过长度 <2 的短 ticker，避免误匹配）
+    if len(lowered) >= 2:
+        info = _ASSET_MAPS.get("by_ticker", {}).get(lowered)
+        if info and info.get("ticker"):
+            return info["ticker"].upper()
 
     # Handle patterns like "X:00USD" or "CRYPTO:BTC".
     upper = raw.upper().strip()
@@ -332,7 +376,15 @@ def _asset_to_ticker(asset: str) -> str:
 
 def _asset_to_market(asset: str) -> str:
     lowered = (asset or "").strip().lower()
-    return _ASSET_LABEL_TO_MARKET.get(lowered, "stocks")
+    # 优先按标签，再按 ticker 反查
+    if lowered in _ASSET_LABEL_TO_MARKET:
+        return _ASSET_LABEL_TO_MARKET[lowered]
+    if len(lowered) >= 2:
+        by_ticker = _ASSET_MAPS.get("by_ticker", {})
+        info = by_ticker.get(lowered)
+        if info and info.get("market"):
+            return info["market"]
+    return "stocks"
 
 
 def _asset_to_route(asset: Optional[str]) -> str:
@@ -340,6 +392,8 @@ def _asset_to_route(asset: Optional[str]) -> str:
     market = _asset_to_market(asset or "")
     name = quote_plus((asset or "").strip() or ticker or "Asset")
     symbol = quote_plus(ticker or "")
+    if market == "futures":
+        return f"/analysis/futures?symbol={symbol}&name={name}"
     return f"/analysis/ticker?symbol={symbol}&name={name}&market={market}"
 
 
@@ -583,9 +637,9 @@ def _social_card(asset: str) -> Dict[str, Any]:
     }
 
 
-def _build_response2(asset: str) -> Dict[str, Any]:
+def _build_response2(asset: str, include_news: bool = False) -> Dict[str, Any]:
     opener = f"Great - let's take a look at what the social environment around {asset} looks like today."
-    return {
+    payload: Dict[str, Any] = {
         "success": True,
         "source": "rule_based_v1",
         "type": "response2_asset_overview",
@@ -594,6 +648,15 @@ def _build_response2(asset: str) -> Dict[str, Any]:
         "social_explanation": random.choice(SOCIAL_EXPLANATION_TEMPLATES),
         "social_card": _social_card(asset),
     }
+    if include_news:
+        news_items = _extract_recent_news(asset, limit=3)
+        if news_items:
+            payload["news"] = news_items
+            payload["news_limit"] = 3
+        else:
+            payload["news"] = []
+            payload["news_message"] = "No recent related news; discussion volume may be low."
+    return payload
 
 
 # 🔥 Response3: 从社交环境过渡到新闻展示（您负责的核心功能）
@@ -627,8 +690,11 @@ def _build_response3_to_news(asset: Optional[str]) -> Dict[str, Any]:
     # 传递资产信息给前端
     if asset:
         payload["asset"] = asset
-        payload["news"] = _extract_recent_news(asset, limit=3)
+        news_items = _extract_recent_news(asset, limit=3)
+        payload["news"] = news_items
         payload["news_limit"] = 3
+        if not news_items:
+            payload["news_message"] = "No recent related news; discussion volume may be low."
     
     return payload
 
@@ -647,6 +713,7 @@ def _build_response4_ask_login(asset: Optional[str]) -> Dict[str, Any]:
         包含探索询问和操作按钮的响应
     """
     msg = random.choice(RESPONSE4_ASK_LOGIN_OPTIONS)
+    target_asset = asset or "Gold"
     
     payload: Dict[str, Any] = {
         "success": True,
@@ -660,14 +727,13 @@ def _build_response4_ask_login(asset: Optional[str]) -> Dict[str, Any]:
                 "label": "Go to Dashboard",
                 "icon": "✓",
                 "action": "navigate",
-                "path": _asset_to_route(asset),
+                "path": _asset_to_route(target_asset),
             },
             {"key": "maybe_later", "label": "Maybe Later", "icon": "✗", "action": "continue"},
         ],
     }
     
-    if asset:
-        payload["asset"] = asset
+    payload["asset"] = target_asset
     
     return payload
 
@@ -701,39 +767,6 @@ def _build_response4_1_other_features(asset: Optional[str]) -> Dict[str, Any]:
     return payload
 
 
-def _build_response4_invite_chart(asset: Optional[str]) -> Dict[str, Any]:
-    payload: Dict[str, Any] = {
-        "success": True,
-        "source": "rule_based_v1",
-        "type": "response4_invite_chart",
-        "reply": RESPONSE4_INVITE_CHART_MESSAGE,
-        "cta": RESPONSE4_INVITE_CHART_CTA,
-    }
-    if asset:
-        payload["asset"] = asset
-    return payload
-
-
-def _build_response4_show_chart(asset: Optional[str]) -> Dict[str, Any]:
-    payload: Dict[str, Any] = {
-        "success": True,
-        "source": "rule_based_v1",
-        "type": "response4_chart_displayed_mock",
-        "reply": "Okay - here's how this context can be reflected on the chart (mock view).",
-        "chart": {
-            "asset": asset or "Unknown",
-            "overlays_applied": True,
-            "notes": [
-                "Overlay: sentiment intensity band (mock)",
-                "Overlay: volatility highlight (mock)",
-            ],
-        },
-    }
-    if asset:
-        payload["asset"] = asset
-    return payload
-
-
 # ----------------------------------------
 # MAIN ENTRY
 # ----------------------------------------
@@ -757,23 +790,34 @@ def generate_chat_reply_new(messages: List[Dict[str, str]]) -> Optional[Dict[str
 
     print(f"[DEBUG] Stage: {stage}, Last message: '{last_msg}', Asset: {asset}, Last asset: {last_asset}")
 
+    # 首轮阶段的 continue 处理：仅在起始阶段（Home/Need Tag）且有资产时触发，直接进入 Response2（社交卡+score）
+    if (
+        stage in ["HOME_INIT", "NEED_TAG"]
+        and _normalize(last_msg) in ["continue", "next", "go", "yes", "proceed", "let's go", "okay", "ok"]
+        and last_asset
+    ):
+        return _build_response2(last_asset, include_news=False)
+
     # 第一次用户输入
     if is_first_user_turn:
+        if asset:
+            return _build_response1(unclear=False, add_continue=True, asset=asset)
         if _ambiguous_or_unstructured_(last_msg):
             return _build_response1(unclear=True)
-        return _build_response1(unclear=False)
+        return _build_response1(unclear=True)
 
     # 关键修复：在特定阶段优先处理 yes/no 回复，避免被误识别为资产
     # ASK_LOGIN 阶段的 yes/no 处理
     if stage == "ASK_LOGIN":
         if _is_affirm(last_msg):
+            target_asset = asset or last_asset or _infer_last_asset_from_history(messages)
             return {
                 "success": True,
                 "source": "rule_based_v1",
                 "type": "response4_navigate_dashboard",
                 "reply": "Great! Redirecting you to the Dashboard...",
                 "action": "navigate",
-                "path": _asset_to_route(last_asset)
+                "path": _asset_to_route(target_asset)
             }
         if _is_decline(last_msg):
             print(f"[DEBUG] User declined login, showing other features for asset: {last_asset}")
@@ -811,8 +855,9 @@ def generate_chat_reply_new(messages: List[Dict[str, str]]) -> Optional[Dict[str
     if stage == "TO_NEWS":
         # 用户点击 Continue 或确认后，进入 Response4 询问登录
         if _normalize(last_msg) in ["continue", "next", "go", "yes", "proceed", "let's go", "okay", "ok"]:
-            print(f"[DEBUG] After Response3, moving to Response4 (ask login) for asset: {last_asset}")
-            return _build_response4_ask_login(last_asset)
+            target_asset = asset or last_asset or _infer_last_asset_from_history(messages)
+            print(f"[DEBUG] After Response3, moving to Response4 (ask login) for asset: {target_asset}")
+            return _build_response4_ask_login(target_asset)
         
         # 等待用户确认
         return {
@@ -866,18 +911,6 @@ def generate_chat_reply_new(messages: List[Dict[str, str]]) -> Optional[Dict[str
         
         # 其他输入，重复显示选项
         return _build_response4_1_other_features(last_asset)
-
-    # Response4 - Invite chart (保留旧逻辑，可选)
-    if stage == "INVITE_CHART":
-        if _is_affirm(last_msg):
-            return _build_response4_show_chart(last_asset)
-        if _is_decline(last_msg):
-            return {
-                "success": True,
-                "type": "conversation_end",
-                "reply": "No problem! Feel free to explore more or ask another question."
-            }
-        return _build_response4_invite_chart(last_asset)
 
     # Fallback
     return _build_response1(unclear=True)
