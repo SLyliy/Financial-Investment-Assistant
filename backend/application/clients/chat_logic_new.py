@@ -2,6 +2,7 @@ import random
 import re
 import json
 from functools import lru_cache
+from urllib.parse import quote_plus
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
@@ -39,7 +40,7 @@ SOCIAL_EXPLANATION_TEMPLATES = [
     "Here, Safeguard relies on a score designed to help interpret social media activity more clearly.",
 ]
 
-# 🔥 Response3 新闻过渡选项（您负责的部分）
+# Response3 新闻过渡选项
 RESPONSE3_NEWS_TRANSITION_OPTIONS = [
     # Option 1 (Most regulator-friendly)
     "This score reflects the general market sentiment. Let's now review the news that is shaping this sentiment together.",
@@ -57,7 +58,7 @@ RESPONSE3_NEWS_TRANSITION_OPTIONS = [
     "Let's now review the news driving this sentiment together.",
 ]
 
-# 🔥 Response4: 询问用户是否要探索更多
+# Response4: 询问用户是否要探索更多
 RESPONSE4_ASK_LOGIN_OPTIONS = [
     "Want to explore more tools and insights? I can take you to the Dashboard.",
     "Ready to dig deeper? Let's jump to the Dashboard for more views.",
@@ -295,6 +296,14 @@ _ASSET_LABEL_TO_TICKER = {
     "gold": "XAUUSD",
 }
 
+_ASSET_LABEL_TO_MARKET = {
+    "bitcoin": "crypto",
+    "ethereum": "crypto",
+    "us stocks": "stocks",
+    "indices": "stocks",
+    "gold": "forex",
+}
+
 
 def _asset_to_ticker(asset: str) -> str:
     raw = (asset or "").strip()
@@ -319,6 +328,19 @@ def _asset_to_ticker(asset: str) -> str:
         return match.group(1)
 
     return upper
+
+
+def _asset_to_market(asset: str) -> str:
+    lowered = (asset or "").strip().lower()
+    return _ASSET_LABEL_TO_MARKET.get(lowered, "stocks")
+
+
+def _asset_to_route(asset: Optional[str]) -> str:
+    ticker = _asset_to_ticker(asset or "")
+    market = _asset_to_market(asset or "")
+    name = quote_plus((asset or "").strip() or ticker or "Asset")
+    symbol = quote_plus(ticker or "")
+    return f"/analysis/ticker?symbol={symbol}&name={name}&market={market}"
 
 
 def _classify_sentiment(score: float) -> str:
@@ -633,7 +655,13 @@ def _build_response4_ask_login(asset: Optional[str]) -> Dict[str, Any]:
         "reply": msg,
         "cta": "Would you like to explore more on the Dashboard?",
         "actions": [
-            {"key": "go_dashboard", "label": "Go to Dashboard", "icon": "✓", "action": "navigate", "path": "/"},
+            {
+                "key": "go_dashboard",
+                "label": "Go to Dashboard",
+                "icon": "✓",
+                "action": "navigate",
+                "path": _asset_to_route(asset),
+            },
             {"key": "maybe_later", "label": "Maybe Later", "icon": "✗", "action": "continue"},
         ],
     }
@@ -745,7 +773,7 @@ def generate_chat_reply_new(messages: List[Dict[str, str]]) -> Optional[Dict[str
                 "type": "response4_navigate_dashboard",
                 "reply": "Great! Redirecting you to the Dashboard...",
                 "action": "navigate",
-                "path": "/dashboard"
+                "path": _asset_to_route(last_asset)
             }
         if _is_decline(last_msg):
             print(f"[DEBUG] User declined login, showing other features for asset: {last_asset}")
