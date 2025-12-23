@@ -10,6 +10,7 @@ import MarketSummary from '../components/MarketSummary';
 import NewsSection from '../components/NewsSection';
 import SocialSection from '../components/SocialSection';
 import WhalesTransaction from '../components/WhalesTransaction';
+import chartBg from './chartpattern1.png';
 import { apiService } from '../services/api';
 
 const Dashboard = () => {
@@ -340,54 +341,26 @@ const Dashboard = () => {
 
                   {/* Row 5: Chart Patterns (Locked / Coming Soon) */}
                   <div className="w-full">
-                    <div className="bg-card border border-border rounded-xl overflow-hidden">
-                      <div className="relative h-[260px] md:h-[300px]">
-                        {/* Blurred fake chart background */}
-                        <div className="absolute inset-0 opacity-90 blur-[1px] pointer-events-none">
-                          <svg
-                            viewBox="0 0 400 200"
-                            className="w-full h-full text-muted-foreground/70"
-                            preserveAspectRatio="none"
-                          >
-                            <defs>
-                              <linearGradient id="chartPatternGradient" x1="0" x2="1" y1="0" y2="0">
-                                <stop offset="0%" stopColor="currentColor" stopOpacity="0.1" />
-                                <stop offset="100%" stopColor="currentColor" stopOpacity="0.4" />
-                              </linearGradient>
-                            </defs>
+                    <div className="bg-card border border-border rounded-2xl overflow-hidden shadow-sm">
+                      <div className="relative h-[360px] md:h-[420px]">
+                        {/* Prominent blurred chart photo background */}
+                        <div
+                          className="absolute inset-0 pointer-events-none"
+                          style={{
+                            backgroundImage: `url(${chartBg})`,
+                            backgroundSize: "cover",
+                            backgroundPosition: "center",
+                            transform: "scale(1.08)", // prevents blur edges showing
+                            filter: "blur(10px)",
+                            opacity: 0.85,
+                          }}
+                        />
 
-                            {/* light horizontal grid lines */}
-                            <g stroke="currentColor" strokeWidth="0.5" opacity="0.15">
-                              <line x1="0" y1="40" x2="400" y2="40" />
-                              <line x1="0" y1="80" x2="400" y2="80" />
-                              <line x1="0" y1="120" x2="400" y2="120" />
-                              <line x1="0" y1="160" x2="400" y2="160" />
-                            </g>
+                        {/* Overlay to keep text readable (tweak opacity if you want it more/less prominent) */}
+                        <div className="absolute inset-0 bg-background/55" />
 
-                            {/* simple fake line chart path */}
-                            <polyline
-                              fill="none"
-                              stroke="url(#chartPatternGradient)"
-                              strokeWidth="2"
-                              points="
-                                0,150
-                                40,140
-                                80,155
-                                120,110
-                                160,125
-                                200,90
-                                240,115
-                                280,80
-                                320,100
-                                360,60
-                                400,80
-                              "
-                            />
-                          </svg>
-                        </div>
-
-                        {/* dark overlay to make text readable */}
-                        <div className="absolute inset-0 bg-background/30" />
+                        {/* Optional: subtle vignette for extra contrast */}
+                        <div className="absolute inset-0 bg-gradient-to-b from-background/20 via-transparent to-background/35" />
 
                         {/* Lock + explanation text */}
                         <div className="relative z-10 flex h-full flex-col items-center justify-center px-6 text-center">
