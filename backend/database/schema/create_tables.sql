@@ -473,3 +473,113 @@ CREATE TABLE IF NOT EXISTS analytics.market_movers (
     created_at TIMESTAMPTZ DEFAULT now(),
     last_updated_at TIMESTAMPTZ DEFAULT now()
 );
+
+
+-- 订阅付费
+-- 套餐基础设计（套餐的价格和时间）
+CREATE TABLE IF NOT EXISTS billing.plans (
+    plan_key       TEXT PRIMARY KEY, -- 套餐类型：'free', 'basic_monthly', 'basic_yearly', ...
+    tier           TEXT NOT NULL DEFAULT 'free' CHECK (tier IN ('free','basic','premium','enterprise')), -- 订阅等级（默认free)
+    billing_cycle  TEXT NOT NULL DEFAULT 'none' CHECK (billing_cycle IN ('none','monthly','yearly')), -- 订阅周期(默认none)
+    price_cents    INT  NOT NULL DEFAULT 0 CHECK (price_cents >= 0), -- 套餐价格（按分结算，防止溢出或偏移）
+    currency       TEXT NOT NULL DEFAULT 'USD', -- 默认货币USD
+    duration_days  INT  NULL CHECK (duration_days IS NULL OR duration_days > 0), -- 套餐持续时长（monthly可以使用30等）
+    is_active      BOOLEAN NOT NULL DEFAULT TRUE, -- 是否允许售卖，默认都可购买
+    created_at     TIMESTAMPTZ NOT NULL DEFAULT now(), -- 套餐设计创建时间
+    updated_at     TIMESTAMPTZ NOT NULL DEFAULT now() -- 套餐设计更新时间
+);
+
+-- 用户订阅记录/订单
+CREATE TABLE IF NOT EXISTS billing.subscriptions (
+    subscription_id BIGSERIAL PRIMARY KEY, -- 订阅号
+    user_id         BIGINT NOT NULL, -- 用户id
+    plan_key        TEXT   NOT NULL, -- 套餐类型
+    tier            TEXT   NOT NULL CHECK (tier IN ('free','basic','premium','enterprise')), -- 订阅等级
+    status          TEXT   NOT NULL CHECK (status IN ('active','expired','cancelled','pending')), -- 订阅状态
+
+    start_at        TIMESTAMPTZ NOT NULL DEFAULT now(), -- 订阅开始时间
+    end_at          TIMESTAMPTZ NULL, -- 订阅结束时间
+
+    auto_renew      BOOLEAN NOT NULL DEFAULT FALSE, -- 是否自动续费
+    provider        TEXT NULL,                      -- 'mock'（测试用）/'stripe'/'paypal'
+    provider_ref    TEXT NULL,                      -- payment_intent/order_id etc.外部引用号，用于标定一个订单的支付记录，由支付平台产生
+
+    created_at      TIMESTAMPTZ NOT NULL DEFAULT now(), -- 创建时间
+    updated_at      TIMESTAMPTZ NOT NULL DEFAULT now(), -- 更新时间
+
+    CONSTRAINT fk_sub_user
+      FOREIGN KEY (user_id) REFERENCES auth.users(user_id) ON DELETE CASCADE,
+
+    CONSTRAINT fk_sub_plan
+      FOREIGN KEY (plan_key) REFERENCES billing.plans(plan_key),
+
+    CONSTRAINT chk_end_after_start
+      CHECK (end_at IS NULL OR end_at > start_at)
+);
+
+-- 关键索引：查当前订阅/到期扫描
+CREATE INDEX IF NOT EXISTS idx_sub_user_status
+ON billing.subscriptions(user_id, status);
+
+CREATE INDEX IF NOT EXISTS idx_sub_end_at
+ON billing.subscriptions(end_at);
+
+-- 确保每个用户同一时间最多只有一条 active（很常用的约束）
+CREATE UNIQUE INDEX IF NOT EXISTS uq_sub_one_active_per_user
+ON billing.subscriptions(user_id)
+WHERE status = 'active';
+
+-- 用户支付记录
+CREATE TABLE IF NOT EXISTS billing.payments (
+    payment_id     BIGSERIAL PRIMARY KEY,
+    user_id        BIGINT NOT NULL,
+    plan_key       TEXT   NOT NULL,
+
+    amount_cents   INT    NOT NULL CHECK (amount_cents >= 0),
+    currency       TEXT   NOT NULL DEFAULT 'USD',
+
+    provider       TEXT   NOT NULL, -- 'mock'/'stripe'/'paypal'
+    provider_ref   TEXT   NULL,     -- intent id / order id
+    status         TEXT   NOT NULL CHECK (status IN ('created','succeeded','failed','refunded','cancelled')),
+
+    created_at     TIMESTAMPTZ NOT NULL DEFAULT now(),
+    paid_at        TIMESTAMPTZ NULL,
+    raw_payload    JSONB NULL,
+
+    CONSTRAINT fk_pay_user
+      FOREIGN KEY (user_id) REFERENCES auth.users(user_id) ON DELETE CASCADE,
+
+    CONSTRAINT fk_pay_plan
+      FOREIGN KEY (plan_key) REFERENCES billing.plans(plan_key)
+);
+
+CREATE INDEX IF NOT EXISTS idx_pay_user_created
+ON billing.payments(user_id, created_at DESC);
+
+CREATE INDEX IF NOT EXISTS idx_pay_provider_ref
+ON billing.payments(provider, provider_ref);
+
+CREATE INDEX IF NOT EXISTS idx_pay_status
+ON billing.payments(status);
+
+CREATE UNIQUE INDEX IF NOT EXISTS uq_payment_provider_ref
+ON billing.payments(provider, provider_ref)
+WHERE provider_ref IS NOT NULL;
+
+CREATE OR REPLACE FUNCTION billing.set_updated_at()
+RETURNS TRIGGER AS $$
+BEGIN
+  NEW.updated_at = now();
+  RETURN NEW;
+END;
+$$ LANGUAGE plpgsql;
+
+DROP TRIGGER IF EXISTS trg_plans_updated_at ON billing.plans;
+CREATE TRIGGER trg_plans_updated_at
+BEFORE UPDATE ON billing.plans
+FOR EACH ROW EXECUTE FUNCTION billing.set_updated_at();
+
+DROP TRIGGER IF EXISTS trg_subs_updated_at ON billing.subscriptions;
+CREATE TRIGGER trg_subs_updated_at
+BEFORE UPDATE ON billing.subscriptions
+FOR EACH ROW EXECUTE FUNCTION billing.set_updated_at();

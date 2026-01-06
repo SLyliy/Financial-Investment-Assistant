@@ -356,3 +356,12 @@ INSERT INTO analytics.market_level_sentiment (sentiment_score, sentiment_label, 
 VALUES 
     (0.64, 'Bullish', now(), now())
 ON CONFLICT DO NOTHING;
+
+-- Seed a billing plan
+TRUNCATE TABLE billing.plans;
+INSERT INTO billing.plans (plan_key, tier, billing_cycle, price_cents, currency, duration_days, is_active)
+VALUES 
+    ('free', 'free', 'none', 0, 'USD', NULL, FALSE),
+    ('basic_monthly', 'basic', 'monthly', 9900, 'USD', 30, TRUE),
+    ('basic_yearly', 'basic', 'yearly', 199900, 'USD', 365, TRUE)
+ON CONFLICT (plan_key) DO NOTHING;
