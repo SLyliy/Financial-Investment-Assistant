@@ -477,60 +477,118 @@ CREATE TABLE IF NOT EXISTS analytics.market_movers (
 
 -- 订阅付费
 -- 套餐基础设计（套餐的价格和时间）
-CREATE TABLE IF NOT EXISTS billing.plans (
+CREATE TABLE IF NOT EXISTS payments.plans (
+    -- 基础信息
     plan_key       TEXT PRIMARY KEY, -- 套餐类型：'free', 'basic_monthly', 'basic_yearly', ...
     tier           TEXT NOT NULL DEFAULT 'free' CHECK (tier IN ('free','basic','premium','enterprise')), -- 订阅等级（默认free)
     billing_cycle  TEXT NOT NULL DEFAULT 'none' CHECK (billing_cycle IN ('none','monthly','yearly')), -- 订阅周期(默认none)
-    price_cents    INT  NOT NULL DEFAULT 0 CHECK (price_cents >= 0), -- 套餐价格（按分结算，防止溢出或偏移）
+    price_cents    INT  NOT NULL DEFAULT 0 CHECK (price_cents >= 0), -- 套餐价格（按分结算，避免浮点误差）
     currency       TEXT NOT NULL DEFAULT 'USD', -- 默认货币USD
-    duration_days  INT  NULL CHECK (duration_days IS NULL OR duration_days > 0), -- 套餐持续时长（monthly可以使用30等）
+
+    -- 功能限制
+    news_analysis_limit    INT NOT NULL DEFAULT -1 CHECK (news_analysis_limit >= -1), -- 新闻分析次数限制（-1 表示无限）
+    social_analysis_limit  INT NOT NULL DEFAULT -1 CHECK (social_analysis_limit >= -1), -- 社交媒体分析次数限制（-1 表示无限）
+    data_access            TEXT NOT NULL DEFAULT 'basic' CHECK (data_access IN ('basic','limited','full')), -- 数据访问权限等级（默认基础）
+    sentiment_analysis     TEXT NOT NULL DEFAULT 'none' CHECK (psychological_analysis IN ('none','limited','full')), -- 情绪分析功能权限
+    api_access             BOOLEAN NOT NULL DEFAULT FALSE, -- 是否允许 API 调用（防止滥用）
+    priority_support       BOOLEAN NOT NULL DEFAULT FALSE, -- 是否提供优先客服支持
+    duration_days          INT NULL CHECK (duration_days IS NULL OR duration_days > 0), -- 套餐持续时长（monthly可以使用30等）
+    -- 一致性约束
+    CHECK (
+        (billing_cycle = 'none' AND duration_days IS NULL)
+        OR
+        (billing_cycle IN ('monthly','yearly') AND duration_days IS NOT NULL AND duration_days > 0)
+    )
+
+    -- 状态控制
+    is_visible     BOOLEAN NOT NULL DEFAULT TRUE, -- 是否对前端可见，默认可见
     is_active      BOOLEAN NOT NULL DEFAULT TRUE, -- 是否允许售卖，默认都可购买
-    created_at     TIMESTAMPTZ NOT NULL DEFAULT now(), -- 套餐设计创建时间
-    updated_at     TIMESTAMPTZ NOT NULL DEFAULT now() -- 套餐设计更新时间
+
+    -- 套餐审计
+    description TEXT, -- 套餐描述
+    created_at  TIMESTAMPTZ NOT NULL DEFAULT now(), -- 套餐设计创建时间
+    updated_at  TIMESTAMPTZ NOT NULL DEFAULT now() -- 套餐设计更新时间
 );
 
--- 用户订阅记录/订单
-CREATE TABLE IF NOT EXISTS billing.subscriptions (
+-- updated_at字段自动更新
+CREATE OR REPLACE FUNCTION payments.set_updated_at_if_changed()
+RETURNS TRIGGER AS $$
+BEGIN
+  IF ROW(NEW.*) IS DISTINCT FROM ROW(OLD.*) THEN
+    NEW.updated_at = now();
+  END IF;
+  RETURN NEW;
+END;
+$$ LANGUAGE plpgsql;
+
+DROP TRIGGER IF EXISTS trg_plans_set_updated_at ON payments.plans;
+
+CREATE TRIGGER trg_plans_set_updated_at
+BEFORE UPDATE ON payments.plans
+FOR EACH ROW
+EXECUTE FUNCTION payments.set_updated_at_if_changed();
+
+-- 用户订阅记录
+CREATE TABLE IF NOT EXISTS payments.subscriptions (
+    -- 基础信息
     subscription_id BIGSERIAL PRIMARY KEY, -- 订阅号
     user_id         BIGINT NOT NULL, -- 用户id
     plan_key        TEXT   NOT NULL, -- 套餐类型
-    tier            TEXT   NOT NULL CHECK (tier IN ('free','basic','premium','enterprise')), -- 订阅等级
-    status          TEXT   NOT NULL CHECK (status IN ('active','expired','cancelled','pending')), -- 订阅状态
 
+    -- 订阅具体信息
+    status          TEXT   NOT NULL CHECK (status IN ('active','expired','cancelled','pending', 'past_due')), -- 订阅状态
     start_at        TIMESTAMPTZ NOT NULL DEFAULT now(), -- 订阅开始时间
     end_at          TIMESTAMPTZ NULL, -- 订阅结束时间
-
     auto_renew      BOOLEAN NOT NULL DEFAULT FALSE, -- 是否自动续费
-    provider        TEXT NULL,                      -- 'mock'（测试用）/'stripe'/'paypal'
+    provider        TEXT NULL CHECK(provider IN ('mock','stripe','paypal')), -- 'mock'（测试用）/'stripe'/'paypal'
     provider_ref    TEXT NULL,                      -- payment_intent/order_id etc.外部引用号，用于标定一个订单的支付记录，由支付平台产生
 
+    -- 订阅审计
     created_at      TIMESTAMPTZ NOT NULL DEFAULT now(), -- 创建时间
     updated_at      TIMESTAMPTZ NOT NULL DEFAULT now(), -- 更新时间
 
-    CONSTRAINT fk_sub_user
+    -- 约束条件
+    CONSTRAINT fk_sub_user -- user id外键
       FOREIGN KEY (user_id) REFERENCES auth.users(user_id) ON DELETE CASCADE,
 
-    CONSTRAINT fk_sub_plan
-      FOREIGN KEY (plan_key) REFERENCES billing.plans(plan_key),
+    CONSTRAINT fk_sub_plan -- 套餐类型外键
+      FOREIGN KEY (plan_key) REFERENCES payments.plans(plan_key),
 
-    CONSTRAINT chk_end_after_start
+    CONSTRAINT chk_end_after_start -- 时间设定
       CHECK (end_at IS NULL OR end_at > start_at)
 );
 
--- 关键索引：查当前订阅/到期扫描
+-- 关键索引：查当前订阅/到期扫描（高频）
 CREATE INDEX IF NOT EXISTS idx_sub_user_status
-ON billing.subscriptions(user_id, status);
+ON payments.subscriptions(user_id, status);
 
 CREATE INDEX IF NOT EXISTS idx_sub_end_at
-ON billing.subscriptions(end_at);
+ON payments.subscriptions(end_at);
 
--- 确保每个用户同一时间最多只有一条 active（很常用的约束）
+-- 取最新一条（ORDER BY start_at DESC LIMIT 1）
+CREATE INDEX IF NOT EXISTS idx_sub_user_status_start_desc
+  ON payments.subscriptions (user_id, status, start_at DESC);
+
+-- 确保每个用户同一时间最多只有一条 active
 CREATE UNIQUE INDEX IF NOT EXISTS uq_sub_one_active_per_user
-ON billing.subscriptions(user_id)
+ON payments.subscriptions(user_id)
 WHERE status = 'active';
 
+-- 外部引用幂等去重（防止webhook 重放、重复写入）
+CREATE UNIQUE INDEX IF NOT EXISTS uq_sub_provider_ref
+  ON payments.subscriptions (provider, provider_ref)
+  WHERE provider IS NOT NULL AND provider_ref IS NOT NULL;
+
+-- 自动更新日期的trigger
+DROP TRIGGER IF EXISTS trg_sub_updated_at ON payments.subscriptions;
+
+CREATE TRIGGER trg_sub_updated_at
+BEFORE UPDATE ON payments.subscriptions
+FOR EACH ROW
+EXECUTE FUNCTION payments.set_updated_at();
+
 -- 用户支付记录
-CREATE TABLE IF NOT EXISTS billing.payments (
+CREATE TABLE IF NOT EXISTS payments.transactions (
     payment_id     BIGSERIAL PRIMARY KEY,
     user_id        BIGINT NOT NULL,
     plan_key       TEXT   NOT NULL,
@@ -554,19 +612,19 @@ CREATE TABLE IF NOT EXISTS billing.payments (
 );
 
 CREATE INDEX IF NOT EXISTS idx_pay_user_created
-ON billing.payments(user_id, created_at DESC);
+ON payments.payments(user_id, created_at DESC);
 
 CREATE INDEX IF NOT EXISTS idx_pay_provider_ref
-ON billing.payments(provider, provider_ref);
+ON payments.payments(provider, provider_ref);
 
 CREATE INDEX IF NOT EXISTS idx_pay_status
-ON billing.payments(status);
+ON payments.payments(status);
 
 CREATE UNIQUE INDEX IF NOT EXISTS uq_payment_provider_ref
-ON billing.payments(provider, provider_ref)
+ON payments.payments(provider, provider_ref)
 WHERE provider_ref IS NOT NULL;
 
-CREATE OR REPLACE FUNCTION billing.set_updated_at()
+CREATE OR REPLACE FUNCTION payments.set_updated_at()
 RETURNS TRIGGER AS $$
 BEGIN
   NEW.updated_at = now();
@@ -574,12 +632,12 @@ BEGIN
 END;
 $$ LANGUAGE plpgsql;
 
-DROP TRIGGER IF EXISTS trg_plans_updated_at ON billing.plans;
+DROP TRIGGER IF EXISTS trg_plans_updated_at ON payments.plans;
 CREATE TRIGGER trg_plans_updated_at
-BEFORE UPDATE ON billing.plans
-FOR EACH ROW EXECUTE FUNCTION billing.set_updated_at();
+BEFORE UPDATE ON payments.plans
+FOR EACH ROW EXECUTE FUNCTION payments.set_updated_at();
 
-DROP TRIGGER IF EXISTS trg_subs_updated_at ON billing.subscriptions;
+DROP TRIGGER IF EXISTS trg_subs_updated_at ON payments.subscriptions;
 CREATE TRIGGER trg_subs_updated_at
-BEFORE UPDATE ON billing.subscriptions
-FOR EACH ROW EXECUTE FUNCTION billing.set_updated_at();
+BEFORE UPDATE ON payments.subscriptions
+FOR EACH ROW EXECUTE FUNCTION payments.set_updated_at();
