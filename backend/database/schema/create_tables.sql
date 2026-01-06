@@ -489,7 +489,7 @@ CREATE TABLE IF NOT EXISTS payments.plans (
     news_analysis_limit    INT NOT NULL DEFAULT -1 CHECK (news_analysis_limit >= -1), -- 新闻分析次数限制（-1 表示无限）
     social_analysis_limit  INT NOT NULL DEFAULT -1 CHECK (social_analysis_limit >= -1), -- 社交媒体分析次数限制（-1 表示无限）
     data_access            TEXT NOT NULL DEFAULT 'basic' CHECK (data_access IN ('basic','limited','full')), -- 数据访问权限等级（默认基础）
-    sentiment_analysis     TEXT NOT NULL DEFAULT 'none' CHECK (psychological_analysis IN ('none','limited','full')), -- 情绪分析功能权限
+    sentiment_analysis     TEXT NOT NULL DEFAULT 'none' CHECK (sentiment_analysis IN ('none','limited','full')), -- 情绪分析功能权限
     api_access             BOOLEAN NOT NULL DEFAULT FALSE, -- 是否允许 API 调用（防止滥用）
     priority_support       BOOLEAN NOT NULL DEFAULT FALSE, -- 是否提供优先客服支持
     duration_days          INT NULL CHECK (duration_days IS NULL OR duration_days > 0), -- 套餐持续时长（monthly可以使用30等）
@@ -578,6 +578,25 @@ WHERE status = 'active';
 CREATE UNIQUE INDEX IF NOT EXISTS uq_sub_provider_ref
   ON payments.subscriptions (provider, provider_ref)
   WHERE provider IS NOT NULL AND provider_ref IS NOT NULL;
+
+-- 权限查询索引
+CREATE INDEX IF NOT EXISTS idx_sub_user_status_start_desc
+  ON payments.subscriptions (user_id, status, start_at DESC);
+-- 使用方式
+-- SELECT
+--   p.plan_key,
+--   p.news_analysis_limit,
+--   p.social_analysis_limit,
+--   p.data_access,
+--   p.api_access,
+--   p.priority_support
+-- FROM payments.subscriptions s
+-- JOIN billing.plans p ON p.plan_key = s.plan_key
+-- WHERE s.user_id = $1
+--   AND s.status = 'active'
+--   AND (s.end_at IS NULL OR s.end_at > now())
+-- ORDER BY s.start_at DESC
+-- LIMIT 1;
 
 -- 自动更新日期的trigger
 DROP TRIGGER IF EXISTS trg_sub_updated_at ON payments.subscriptions;
