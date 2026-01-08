@@ -11,6 +11,7 @@ import Signup from './pages/Signup';
 import Dashboard from './pages/Dashboard';
 import Preferences from './pages/Preferences';
 import Pricing from './pages/Pricing';
+import Checkout from './pages/Checkout';
 import ProtectedRoute from './components/ProtectedRoute';
 import AIChatOllama from './pages/AIChatOllama';
 import AIChatbot from './components/AIchatbot';
@@ -36,6 +37,7 @@ function AppShell() {
           <Route path="/login" element={<Login />} />
           <Route path="/signup" element={<Signup />} />
           <Route path="/pricing" element={<Pricing />} />
+          <Route path="/checkout" element={<Checkout />} />
           <Route
             path="/dashboard"
             element={

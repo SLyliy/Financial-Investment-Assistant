@@ -174,6 +174,16 @@ const Navbar = () => {
                 </motion.div>
 
                 <motion.div whileHover={{ scale: 1.05 }} whileTap={{ scale: 0.95 }}>
+                <Button 
+                  variant="outline" 
+                  onClick={() => navigate('/pricing')}
+                  className="bg-indigo-500/20 border-indigo-500/50 hover:bg-indigo-500/30 hover:border-indigo-500/70 text-base font-semibold"
+                >
+                    Pricing
+                  </Button>
+                </motion.div>
+
+                <motion.div whileHover={{ scale: 1.05 }} whileTap={{ scale: 0.95 }}>
                   <Button variant="secondary" onClick={() => navigate('/calendar')}>
                     Calendar
                   </Button>
@@ -249,6 +259,16 @@ const Navbar = () => {
                   className="bg-indigo-500/20 border-indigo-500/50 hover:bg-indigo-500/30 hover:border-indigo-500/70 text-base font-semibold"
                 >
                     Guide
+                  </Button>
+                </motion.div>
+
+                <motion.div whileHover={{ scale: 1.05 }} whileTap={{ scale: 0.95 }}>
+                <Button 
+                  variant="outline" 
+                  onClick={() => navigate('/pricing')}
+                  className="bg-indigo-500/20 border-indigo-500/50 hover:bg-indigo-500/30 hover:border-indigo-500/70 text-base font-semibold"
+                >
+                    Pricing
                   </Button>
                 </motion.div>
 
@@ -354,6 +374,14 @@ const Navbar = () => {
                         className="w-full bg-indigo-500/20 border-indigo-500/50 hover:bg-indigo-500/30 hover:border-indigo-500/70 text-base font-semibold"
                       >
                         User Guide
+                      </Button>
+
+                      <Button 
+                        variant="outline" 
+                        onClick={() => { navigate('/pricing'); setIsOpen(false); }} 
+                        className="w-full bg-indigo-500/20 border-indigo-500/50 hover:bg-indigo-500/30 hover:border-indigo-500/70 text-base font-semibold"
+                      >
+                        Pricing
                       </Button>
 
                       <Button variant="secondary" onClick={() => { navigate('/login'); setIsOpen(false); }} className="w-full">
