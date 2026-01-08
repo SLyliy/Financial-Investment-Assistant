@@ -21,7 +21,8 @@ import TickerAnalyze from './pages/Analysis/TickerAnalyze';
 import CalendarPage from './pages/CalendarPage';
 import Userguide from './pages/Userguide';
 import LandingChat_new from './pages/LandingChat_new';
-
+import PaymentSuccess from './pages/PaymentSuccess';
+import PaymentCancel from './pages/PaymentCancel';
 function AppShell() {
   const location = useLocation();
   const path = location?.pathname || '/';
@@ -65,6 +66,8 @@ function AppShell() {
           }
         />
           <Route path="/userguide" element={<Userguide />} />
+          <Route path="/payment/success" element={<PaymentSuccess />} />
+          <Route path="/payment/cancel" element={<PaymentCancel />} />
         </Routes>
       </main>
       {!hideAI && <AIChatbot />}
