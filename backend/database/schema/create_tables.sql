@@ -11,6 +11,14 @@ CREATE TYPE period_type AS ENUM ('hourly', 'daily', 'weekly', 'monthly');
 CREATE TYPE mover_type AS ENUM ('gainer', 'loser', 'active');
 CREATE TYPE event_importance AS ENUM ('low', 'medium', 'high');
 
+-- Influencer referral codes table
+CREATE TABLE IF NOT EXISTS auth.influencer_codes (
+    code TEXT PRIMARY KEY,
+    influencer_name TEXT,
+    is_active BOOLEAN DEFAULT TRUE,
+    created_at TIMESTAMPTZ DEFAULT now(),
+    updated_at TIMESTAMPTZ DEFAULT now()
+);
 
 -- Stores user authentication details. It also tracks the last
 -- login time and timestamps for creation and updates.
@@ -23,7 +31,9 @@ CREATE TABLE IF NOT EXISTS auth.users (
     is_active BOOLEAN DEFAULT TRUE,
     last_login_at TIMESTAMPTZ,
     created_at TIMESTAMPTZ DEFAULT now(),
-    updated_at TIMESTAMPTZ DEFAULT now()
+    updated_at TIMESTAMPTZ DEFAULT now(),
+    user_type TEXT NOT NULL DEFAULT 'normal' CHECK (user_type IN ('normal','special')),
+    influencer_code TEXT NULL REFERENCES auth.influencer_codes(code)
 );
 
 -- Stores metadata about data sources. It also tracks when the

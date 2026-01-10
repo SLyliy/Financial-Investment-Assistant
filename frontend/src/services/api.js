@@ -60,6 +60,7 @@ class ApiService {
         username: userData.username,
         email: userData.email,
         password: userData.password,
+        influencer_code: userData.influencerCode || null,
       }),
     });
 
@@ -78,6 +79,7 @@ class ApiService {
       body: JSON.stringify({
         email: credentials.email,
         password: credentials.password,
+        influencer_code: credentials.influencerCode || null,
       }),
     });
 
