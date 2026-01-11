@@ -21,8 +21,8 @@ import TickerAnalyze from './pages/Analysis/TickerAnalyze';
 import CalendarPage from './pages/CalendarPage';
 import Userguide from './pages/Userguide';
 import LandingChat_new from './pages/LandingChat_new';
-import PaymentSuccess from './pages/PaymentSuccess';
-import PaymentCancel from './pages/PaymentCancel';
+import PaymentSuccess from './pages/PaymentSuccess.jsx';
+import PaymentCancel from './pages/PaymentCancel.jsx';
 function AppShell() {
   const location = useLocation();
   const path = location?.pathname || '/';

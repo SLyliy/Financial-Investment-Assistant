@@ -60,7 +60,7 @@ apiClient.interceptors.response.use(
 
 export const paymentService = {
   /**
-   * 创建 Payment Intent
+   * 创建 Payment Intent（✅ 新增：支持 Apple Pay / Google Pay）
    */
   async createPaymentIntent(planKey, currency = 'usd') {
     try {
@@ -78,7 +78,7 @@ export const paymentService = {
   },
 
   /**
-   * 确认支付
+   * 确认支付（✅ 现有方法，无需修改）
    */
   async confirmPayment(paymentIntentId) {
     try {
@@ -90,6 +90,27 @@ export const paymentService = {
       return response.data;
     } catch (error) {
       console.error('❌ Confirm payment error:', error.response?.data || error.message);
+      throw error;
+    }
+  },
+
+  /**
+   * 创建 Checkout Session（✅ 新增：传统卡支付）
+   */
+  async createCheckoutSession(planKey, successUrl, cancelUrl, influencerCode = null) {
+    try {
+      console.log('🛒 Creating checkout session for:', planKey);
+      const response = await apiClient.post('/v1/stripe/create-checkout-session', {
+        plan_key: planKey,
+        currency: 'USD',
+        success_url: successUrl,
+        cancel_url: cancelUrl,
+        influencer_code: influencerCode,
+      });
+      console.log('✅ Checkout Session Response:', response.data);
+      return response.data;
+    } catch (error) {
+      console.error('❌ Create checkout session error:', error.response?.data || error.message);
       throw error;
     }
   },

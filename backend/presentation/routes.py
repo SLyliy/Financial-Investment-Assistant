@@ -1239,10 +1239,7 @@ async def confirm_payment(
     """
     确认支付成功并激活订阅
     
-    当前端 Stripe Elements 完成支付后调用此 API：
-    1. 验证 Payment Intent 状态
-    2. 创建/更新用户订阅
-    3. 更新交易记录
+    ✅ 自动检测支付方式：card / apple_pay / google_pay
     """
     try:
         # 1. 验证 Token
@@ -1259,9 +1256,12 @@ async def confirm_payment(
         except Exception as e:
             raise HTTPException(status_code=401, detail=f"Token verification failed: {str(e)}")
         
-        # 2. 检索 Payment Intent
+        # 2. 检索 Payment Intent（展开 payment_method）
         try:
-            payment_intent = stripe.PaymentIntent.retrieve(request_data.payment_intent_id)
+            payment_intent = stripe.PaymentIntent.retrieve(
+                request_data.payment_intent_id,
+                expand=['payment_method']  # ← 添加展开
+            )
         except stripe.error.StripeError as e:
             raise HTTPException(status_code=400, detail=f"Invalid Payment Intent: {str(e)}")
         
@@ -1271,12 +1271,44 @@ async def confirm_payment(
                 detail=f"Payment not completed. Status: {payment_intent.status}"
             )
         
-        # 3. 从 metadata 获取套餐信息
+        # 3. 检测支付方式 ✅ 新增逻辑
+        payment_method_type = 'card'  # 默认值
+        card_brand = None
+        card_last4 = None
+        
+        if payment_intent.payment_method:
+            pm = payment_intent.payment_method
+            payment_method_type = pm.type  # 'card' / 'apple_pay' / 'google_pay' / 'link'
+            
+            # 如果是卡支付，提取卡信息
+            if pm.type == 'card' and hasattr(pm, 'card'):
+                card_brand = pm.card.brand  # 'visa', 'mastercard', 'amex'
+                card_last4 = pm.card.last4
+            
+            # Apple Pay 和 Google Pay 本质上是 tokenized card
+            # Stripe 会自动标记为 'card' 类型，但可以通过 wallet 字段判断
+            if pm.type == 'card' and hasattr(pm.card, 'wallet'):
+                wallet_type = pm.card.wallet.type if pm.card.wallet else None
+                if wallet_type == 'apple_pay':
+                    payment_method_type = 'apple_pay'
+                elif wallet_type == 'google_pay':
+                    payment_method_type = 'google_pay'
+                
+                # Apple Pay / Google Pay 不暴露真实卡号
+                # 但 Stripe 会提供虚拟卡号
+                if pm.card.wallet and hasattr(pm.card.wallet, 'dynamic_last4'):
+                    card_last4 = pm.card.wallet.dynamic_last4
+        
+        print(f"✅ Detected payment method: {payment_method_type}")
+        if card_brand:
+            print(f"   Card: {card_brand} ending in {card_last4}")
+        
+        # 4. 从 metadata 获取套餐信息
         plan_key = payment_intent.metadata.get('plan_key')
         if not plan_key:
             raise HTTPException(status_code=400, detail="Missing plan_key in payment metadata")
         
-        # 4. 更新交易状态
+        # 5. 更新交易状态（✅ 保存支付方式）
         conn = psycopg2.connect(os.getenv("DATABASE_URL"))
         cursor = conn.cursor(cursor_factory=RealDictCursor)
         
@@ -1285,11 +1317,20 @@ async def confirm_payment(
             UPDATE payments.stripe_transactions
             SET status = 'succeeded',
                 stripe_charge_id = %s,
+                payment_method_type = %s,
+                card_brand = %s,
+                card_last4 = %s,
                 paid_at = CURRENT_TIMESTAMP,
                 updated_at = CURRENT_TIMESTAMP
             WHERE stripe_payment_intent_id = %s
             RETURNING id, plan_key, amount_cents, currency
-        """, (payment_intent.latest_charge, request_data.payment_intent_id))
+        """, (
+            payment_intent.latest_charge,
+            payment_method_type,  # ← 保存支付方式
+            card_brand,           # ← 保存卡品牌（Apple Pay/Google Pay 为 NULL）
+            card_last4,           # ← 保存后四位（虚拟卡号）
+            request_data.payment_intent_id
+        ))
         
         transaction = cursor.fetchone()
         
@@ -1298,7 +1339,7 @@ async def confirm_payment(
             conn.close()
             raise HTTPException(status_code=404, detail="Transaction not found")
         
-        # 5. 获取套餐信息
+        # 6. 获取套餐信息
         cursor.execute("""
             SELECT tier, billing_cycle, duration_days
             FROM payments.plans
@@ -1307,7 +1348,7 @@ async def confirm_payment(
         
         plan = cursor.fetchone()
         
-        # 6. 创建/更新订阅
+        # 7. 创建/更新订阅
         start_date = datetime.now()
         end_date = start_date + timedelta(days=plan['duration_days'])
         
@@ -1339,12 +1380,18 @@ async def confirm_payment(
         conn.close()
         
         print(f"✅ Payment confirmed for user {username}: {request_data.payment_intent_id}")
+        print(f"   Payment method: {payment_method_type}")
         
         return {
             'success': True,
             'message': 'Payment confirmed and subscription activated',
             'payment_intent_id': payment_intent.id,
             'subscription_id': subscription['subscription_id'],
+            'payment_method': {
+                'type': payment_method_type,  # ← 返回支付方式
+                'card_brand': card_brand,
+                'card_last4': card_last4
+            },
             'plan': {
                 'tier': plan['tier'],
                 'billing_cycle': plan['billing_cycle'],
@@ -1363,4 +1410,54 @@ async def confirm_payment(
         print(f"❌ Error in confirm_payment: {e}")
         import traceback
         traceback.print_exc()
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+##==========================================================================
+##添加新的 API 端点查询 Apple Pay 和 Google Pay 使用情况：
+##//
+
+@router.get("/admin/payment-methods-stats", tags=["Payments"])
+async def get_payment_methods_stats(
+    current_user: dict = Depends(get_current_user_from_bearer)
+):
+    """
+    查询各支付方式的使用统计
+    
+    返回：
+    - 各支付方式的交易数量
+    - 各支付方式的总收入
+    - 成功率
+    """
+    try:
+        conn = psycopg2.connect(os.getenv("DATABASE_URL"))
+        cursor = conn.cursor(cursor_factory=RealDictCursor)
+        
+        cursor.execute("""
+            SELECT 
+                COALESCE(payment_method_type, 'unknown') AS payment_method,
+                COUNT(*) AS transaction_count,
+                SUM(amount_cents) / 100.0 AS total_revenue_usd,
+                COUNT(CASE WHEN status = 'succeeded' THEN 1 END) AS successful_count,
+                COUNT(CASE WHEN status = 'failed' THEN 1 END) AS failed_count,
+                ROUND(
+                    100.0 * COUNT(CASE WHEN status = 'succeeded' THEN 1 END) / COUNT(*),
+                    2
+                ) AS success_rate
+            FROM payments.stripe_transactions
+            GROUP BY payment_method_type
+            ORDER BY total_revenue_usd DESC
+        """)
+        
+        stats = cursor.fetchall()
+        cursor.close()
+        conn.close()
+        
+        return {
+            'success': True,
+            'stats': stats
+        }
+        
+    except Exception as e:
+        print(f"Error getting payment methods stats: {e}")
         raise HTTPException(status_code=500, detail=str(e))
