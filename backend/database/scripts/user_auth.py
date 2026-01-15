@@ -127,6 +127,7 @@ def user_signup(full_name, username, email, password, influencer_code=None):
         cursor.execute("""
             INSERT INTO auth.users (full_name, username, email, hashed_password, last_login_at, user_type, influencer_code)
             VALUES (%s, %s, %s, %s, NOW(), %s, %s)
+            RETURNING user_id
         """, (full_name, username, email, hashed_password, user_type, db_code))
 
         user_id = cursor.fetchone()[0] # type: ignore
