@@ -247,35 +247,38 @@ const Checkout = () => {
           <h2 className="text-2xl font-bold text-gray-900 mb-8">Ready to subscribe?</h2>
 
           <div className="space-y-4">
+            <div className="space-y-3">
+              <p className="text-sm font-semibold text-gray-600">Choose a payment method</p>
+              <div className="space-y-3">
+                <button
+                  type="button"
+                  onClick={handleCheckout}
+                  className="w-full py-4 rounded-lg font-semibold text-white bg-gradient-to-r from-green-500 to-emerald-600 hover:from-green-600 hover:to-emerald-700 transition-all"
+                >
+                  Pay with card
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {}}
+                  className="w-full py-4 rounded-lg font-semibold text-white bg-gradient-to-r from-green-500 to-emerald-600 hover:from-green-600 hover:to-emerald-700 transition-all"
+                >
+                  PayPal
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {}}
+                  className="w-full py-4 rounded-lg font-semibold text-white bg-gradient-to-r from-green-500 to-emerald-600 hover:from-green-600 hover:to-emerald-700 transition-all"
+                >
+                  Google Pay
+                </button>
+              </div>
+            </div>
+
             {error && (
               <div className="bg-red-50 border border-red-200 rounded-lg p-4">
                 <p className="text-red-600 text-sm">{error}</p>
               </div>
             )}
-
-            <motion.button
-              onClick={handleCheckout}
-              disabled={loading}
-              className={`w-full py-4 rounded-lg font-semibold text-white transition-all flex items-center justify-center gap-2 ${
-                loading
-                  ? 'bg-gray-400 cursor-not-allowed'
-                  : 'bg-gradient-to-r from-green-500 to-emerald-600 hover:from-green-600 hover:to-emerald-700 shadow-lg'
-              }`}
-              whileHover={!loading ? { scale: 1.02 } : {}}
-              whileTap={!loading ? { scale: 0.98 } : {}}
-            >
-              {loading ? (
-                <>
-                  <div className="w-5 h-5 border-2 border-white/30 border-t-white rounded-full animate-spin" />
-                  Processing...
-                </>
-              ) : (
-                <>
-                  <FaLock className="text-sm" />
-                  Continue to Payment
-                </>
-              )}
-            </motion.button>
 
             <button 
               onClick={() => navigate('/pricing')} 
