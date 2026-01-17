@@ -1,14 +1,16 @@
-# Docker 配置文件
-docker-compose.yml
-docker-compose.override.yml
-
-# 环境变量文件
+# Environment variables
 .env
 .env.local
 .env.*.local
 
+# Docker
+docker-compose.yml
+docker-compose.override.yml
+
 # 数据库数据
 pgdata/
+*.db
+*.sqlite
 
 # Node modules
 node_modules/
@@ -26,6 +28,9 @@ __pycache__/
 *.egg-info/
 dist/
 build/
+venv/
+env/
+ENV/
 
 # IDE
 .vscode/
@@ -44,3 +49,32 @@ logs/
 
 # Docker volumes
 ollama_data/
+
+# 大文件和数据文件
+*.csv
+backend/_lib/*.json  # ← 添加这行
+*.parquet
+*.pickle
+*.pkl
+*.h5
+*.hdf5
+*.zip
+*.tar.gz
+*.rar
+
+# 模型文件
+*.pt
+*.pth
+*.onnx
+*.pb
+*.tflite
+*.bin
+
+# 训练数据
+backend/database/data/
+data/
+datasets/
+
+# Session 文件
+data/session.session
+*.session
