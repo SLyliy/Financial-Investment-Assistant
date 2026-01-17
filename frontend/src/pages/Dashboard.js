@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import { motion } from 'framer-motion';
-import { FaChartLine, FaStar, FaGlobe, FaChevronDown } from 'react-icons/fa';
+import { FaChartLine, FaStar, FaGlobe, FaChevronDown, FaLock } from 'react-icons/fa';
 import { useAuth } from '../context/AuthContext';
 import PreferenceTable from '../components/PreferenceTable';
 import SentimentAnalysisNoCoin from '../components/SentimentAnalysisNoCoin';
@@ -10,6 +10,7 @@ import MarketSummary from '../components/MarketSummary';
 import NewsSection from '../components/NewsSection';
 import SocialSection from '../components/SocialSection';
 import WhalesTransaction from '../components/WhalesTransaction';
+import chartBg from './chartpattern1.png';
 import { apiService } from '../services/api';
 
 const Dashboard = () => {
@@ -337,7 +338,51 @@ const Dashboard = () => {
                   <div className="w-full">
                     <SentimentAnalysisNoCoin assetGroups={groupedAssetsByCategory} />
                   </div>
+
+                  {/* Row 5: Chart Patterns (Locked / Coming Soon) */}
+                  <div className="w-full">
+                    <div className="bg-card border border-border rounded-2xl overflow-hidden shadow-sm">
+                      <div className="relative h-[360px] md:h-[420px]">
+                        {/* Prominent blurred chart photo background */}
+                        <div
+                          className="absolute inset-0 pointer-events-none"
+                          style={{
+                            backgroundImage: `url(${chartBg})`,
+                            backgroundSize: "cover",
+                            backgroundPosition: "center",
+                            transform: "scale(1.08)", // prevents blur edges showing
+                            filter: "blur(10px)",
+                            opacity: 0.85,
+                          }}
+                        />
+
+                        {/* Overlay to keep text readable (tweak opacity if you want it more/less prominent) */}
+                        <div className="absolute inset-0 bg-background/55" />
+
+                        {/* Optional: subtle vignette for extra contrast */}
+                        <div className="absolute inset-0 bg-gradient-to-b from-background/20 via-transparent to-background/35" />
+
+                        {/* Lock + explanation text */}
+                        <div className="relative z-10 flex h-full flex-col items-center justify-center px-6 text-center">
+                          <div className="mb-3 flex items-center gap-2">
+                            <div className="flex h-9 w-9 items-center justify-center rounded-full bg-muted/60 border border-border/70">
+                              <FaLock className="text-muted-foreground" />
+                            </div>
+                            <span className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+                              Chart patterns
+                            </span>
+                          </div>
+
+                          <p className="text-sm font-medium text-foreground">
+                            Upgrade for chart pattern insights.
+                          </p>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+
                 </div>
+                
 
                 {/* Right Side - Preference Table Fixed (20%) */}
                 <div className="flex-shrink-0" style={{ width: '25%' }}>

@@ -23,6 +23,8 @@ import Userguide from './pages/Userguide';
 import LandingChat_new from './pages/LandingChat_new';
 import PaymentSuccess from './pages/PaymentSuccess';
 import PaymentCancel from './pages/PaymentCancel';
+import ProfileSection from './pages/ProfileSection';
+
 function AppShell() {
   const location = useLocation();
   const path = location?.pathname || '/';
@@ -55,6 +57,13 @@ function AppShell() {
               </ProtectedRoute>
             }
           />
+          <Route 
+            path="/profile" 
+            element={
+              <ProtectedRoute>
+                <ProfileSection />
+              </ProtectedRoute>
+          } />
           <Route path="/ai-chat" element={<AIChatOllama />} />
           <Route path="/analysis/ticker" element={<TickerAnalyze />} />
           <Route path="/analysis/futures" element={<FuturesAnalyze />} />
