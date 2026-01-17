@@ -498,7 +498,7 @@ CREATE TABLE IF NOT EXISTS payments.plans (
         (billing_cycle = 'none' AND duration_days IS NULL)
         OR
         (billing_cycle IN ('monthly','yearly') AND duration_days IS NOT NULL AND duration_days > 0)
-    )
+    ),
 
     -- 状态控制
     is_visible     BOOLEAN NOT NULL DEFAULT TRUE, -- 是否对前端可见，默认可见
@@ -517,6 +517,14 @@ BEGIN
   IF ROW(NEW.*) IS DISTINCT FROM ROW(OLD.*) THEN
     NEW.updated_at = now();
   END IF;
+  RETURN NEW;
+END;
+$$ LANGUAGE plpgsql;
+
+CREATE OR REPLACE FUNCTION payments.set_updated_at()
+RETURNS TRIGGER AS $$
+BEGIN
+  NEW.updated_at = now();
   RETURN NEW;
 END;
 $$ LANGUAGE plpgsql;

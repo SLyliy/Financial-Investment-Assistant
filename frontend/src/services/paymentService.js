@@ -1,7 +1,8 @@
 import axios from 'axios';
+import { getApiBaseUrl } from './apiBaseUrl';
 
-// ✅ 使用 VITE_API_BASE（与 docker-compose.yml 一致）
-const API_BASE_URL = import.meta.env.VITE_API_BASE || 'http://localhost:8000';
+// Use VITE_API_BASE when set; otherwise use same-origin (works with Cloudflare/ngrok tunnels via Vite proxy)
+const API_BASE_URL = getApiBaseUrl();
 
 console.log('🔗 API Base URL:', API_BASE_URL);
 

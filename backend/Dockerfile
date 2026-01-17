@@ -7,8 +7,8 @@ WORKDIR /app
 # ============================================================================
 # 配置 apt 和 pip 使用代理（关键！）
 # ============================================================================
-ARG HTTP_PROXY=http://host.docker.internal:7890
-ARG HTTPS_PROXY=http://host.docker.internal:7890
+ARG HTTP_PROXY
+ARG HTTPS_PROXY
 
 ENV http_proxy=${HTTP_PROXY} \
     https_proxy=${HTTPS_PROXY} \

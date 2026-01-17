@@ -48,9 +48,7 @@ const Checkout = () => {
   const [error, setError] = useState(null);
   const [stripeLoaded, setStripeLoaded] = useState(false);
   const [stripeLoading, setStripeLoading] = useState(true);
-
-  // ✅ 强制启用测试模式
-  const forceShowExpressCheckout = true;
+  const [redirecting, setRedirecting] = useState(false);
 
   useEffect(() => {
     loadStripeFromCDN()
@@ -65,6 +63,13 @@ const Checkout = () => {
         setStripeLoading(false);
       });
   }, []);
+
+  useEffect(() => {
+    if (!plan) {
+      setRedirecting(true);
+      navigate('/pricing', { replace: true });
+    }
+  }, [plan, navigate]);
 
   const planDetails = {
     basic: {
@@ -91,15 +96,6 @@ const Checkout = () => {
   const monthlySavings = isYearly 
     ? ((currentPlan.monthlyPrice * 12 - currentPlan.yearlyPrice) / 100).toFixed(2) 
     : null;
-
-  // ✅ 添加调试日志
-  console.log('🧪 Checkout Debug Info:', {
-    plan,
-    planKey,
-    priceInCents,
-    forceShowExpressCheckout,
-    stripeLoaded,
-  });
 
   const handleExpressPaymentSuccess = (paymentIntentId) => {
     console.log('✅ Express payment succeeded:', paymentIntentId);
@@ -146,10 +142,7 @@ const Checkout = () => {
     }
   };
 
-  if (!plan) {
-    navigate('/pricing');
-    return null;
-  }
+  if (redirecting) return null;
 
   if (stripeLoading) {
     return (
@@ -272,15 +265,6 @@ const Checkout = () => {
           <h2 className="text-2xl font-bold text-gray-900 mb-2">Choose payment method</h2>
           <p className="text-gray-600 mb-8">Select how you'd like to pay</p>
 
-          {/* ✅ 测试模式提示 */}
-          {forceShowExpressCheckout && (
-            <div className="mb-4 bg-yellow-50 border border-yellow-200 rounded-lg p-3">
-              <p className="text-yellow-800 text-sm">
-                <strong>🧪 Test Mode:</strong> Express Checkout buttons should appear below.
-              </p>
-            </div>
-          )}
-
           {error && (
             <motion.div 
               className="mb-6 bg-red-50 border border-red-200 rounded-lg p-4"
@@ -291,15 +275,6 @@ const Checkout = () => {
             </motion.div>
           )}
 
-          {/* ✅ 调试信息 */}
-          <div className="mb-4 bg-gray-100 border border-gray-300 rounded-lg p-3 text-xs">
-            <p className="font-bold mb-1">Debug Info:</p>
-            <p>Amount: {priceInCents} cents (${priceDisplay})</p>
-            <p>Plan Key: {planKey}</p>
-            <p>Force Show: {forceShowExpressCheckout ? '✅ Yes' : '❌ No'}</p>
-            <p>Stripe Loaded: {stripeLoaded ? '✅ Yes' : '❌ No'}</p>
-          </div>
-
           {/* ✅ 支付方式选择器 */}
           <PaymentMethodSelector
             amount={priceInCents}
@@ -309,7 +284,6 @@ const Checkout = () => {
             onExpressPaymentSuccess={handleExpressPaymentSuccess}
             onExpressPaymentError={handleExpressPaymentError}
             showExpressCheckout={true}
-            forceShowExpressCheckout={forceShowExpressCheckout}
           >
             <button
               onClick={handleCardPayment}

@@ -1,4 +1,6 @@
-const API_BASE_URL = 'http://localhost:8000';
+import { getApiBaseUrl, joinUrl } from './apiBaseUrl';
+
+const API_BASE_URL = getApiBaseUrl();
 
 class ApiService {
   constructor() {
@@ -6,9 +8,9 @@ class ApiService {
   }
 
   async makeRequest(endpoint, options = {}, type = '/v1') {
-    const url = `${this.baseURL}${type}${endpoint}`;
+    const url = joinUrl(this.baseURL, `${type}${endpoint}`);
 
-    console.log(`[API Service] Requesting from ${this.baseURL}${type}${endpoint}`);
+    console.log(`[API Service] Requesting from ${url}`);
     
     const defaultOptions = {
       headers: {

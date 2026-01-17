@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { FaCheckCircle, FaArrowRight, FaReceipt } from 'react-icons/fa';
 import { motion } from 'framer-motion';
+import { getApiBaseUrl, joinUrl } from '../services/apiBaseUrl';
 
 const PaymentSuccess = () => {
   const navigate = useNavigate();
@@ -31,15 +32,13 @@ const PaymentSuccess = () => {
         return;
       }
 
-      const response = await fetch(
-        `${import.meta.env.VITE_API_BASE || 'http://localhost:8000'}/v1/stripe/verify-session/${sessionId}`,
-        {
-          headers: {
-            'Authorization': `Bearer ${token}`,
-            'Content-Type': 'application/json'
-          }
+      const apiBaseUrl = getApiBaseUrl();
+      const response = await fetch(joinUrl(apiBaseUrl, `/v1/stripe/verify-session/${sessionId}`), {
+        headers: {
+          'Authorization': `Bearer ${token}`,
+          'Content-Type': 'application/json'
         }
-      );
+      });
       
       if (response.ok) {
         const data = await response.json();

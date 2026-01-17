@@ -1190,6 +1190,7 @@ async def create_payment_intent(
                 (user_id, plan_key, amount_cents, currency, 
                  stripe_payment_intent_id, status, payment_method_type)
                 VALUES (%s, %s, %s, %s, %s, %s, %s)
+                RETURNING id
             """, (
                 user_id,
                 request_data.plan_key,
@@ -1398,7 +1399,7 @@ async def confirm_payment(
                 'end_date': end_date.isoformat()
             },
             'transaction': {
-                'transaction_id': transaction['id'],
+                'id': transaction['id'],
                 'amount': transaction['amount_cents'],
                 'currency': transaction['currency']
             }

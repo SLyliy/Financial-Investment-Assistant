@@ -54,8 +54,9 @@ const AppleGooglePayButton = ({
 
       pr.canMakePayment().then((result) => {
         console.log('✅ canMakePayment result:', result);
-        
-        if (result) {
+
+        const supportsExpress = !!(result && (result.applePay || result.googlePay));
+        if (supportsExpress) {
           console.log('🎉 Device supports payment:', {
             applePay: result.applePay,
             googlePay: result.googlePay
@@ -73,8 +74,10 @@ const AppleGooglePayButton = ({
           setPaymentRequest(null); // ✅ 注意：不设置真实的 paymentRequest
           setIsReallySupported(false); // ✅ 标记为测试模式
         } else {
-          console.warn('❌ Device does not support Apple Pay / Google Pay');
+          console.warn('❌ Apple Pay / Google Pay not available on this domain/device');
           setCanMakePayment(null);
+          setPaymentRequest(null);
+          setIsReallySupported(false);
         }
       }).catch((err) => {
         console.error('❌ Error checking payment support:', err);
@@ -167,9 +170,8 @@ const AppleGooglePayButton = ({
 
   // ✅ 改进的按钮点击处理
   const handlePaymentClick = (method) => {
-    if (!isReallySupported) {
-      // ✅ 测试模式：显示友好提示而不是错误
-      const message = `
+  if (!isReallySupported) {
+    const message = `
 🧪 Test Mode Notification
 
 ${method} is not available on this device.
@@ -182,25 +184,23 @@ ${method === 'Apple Pay' ?
 • Ensure you're on an HTTPS connection
 
 This button is displayed for UI testing purposes only.
-      `.trim();
-      
-      alert(message);
-      console.log(`🧪 Test mode: ${method} button clicked (not supported on this device)`);
-      return;
-    }
+    `.trim();
     
-    if (!paymentRequest) {
-      console.error('❌ Payment request not initialized');
-      if (onError) onError('Payment system not ready');
-      return;
-    }
+    alert(message);
+    console.log(`🧪 Test mode: ${method} button clicked (not supported on this device)`);
+    return;
+  }
+  
+  if (!paymentRequest) {
+    console.error('❌ Payment request not initialized');
+    if (onError) onError('Payment system not ready');
+    return;
+  }
 
-    console.log(`🍎 ${method} button clicked - showing payment sheet`);
-    paymentRequest.show().catch((err) => {
-      console.error('❌ Error showing payment request:', err);
-      if (onError) onError(err.message || 'Failed to show payment sheet');
-    });
-  };
+  console.log(`🍎 ${method} button clicked - showing payment sheet`);
+  // ✅ 修复：不依赖 show() 的返回值，使用事件监听处理结果
+  paymentRequest.show();
+};
 
   return (
     <div className="space-y-3">
