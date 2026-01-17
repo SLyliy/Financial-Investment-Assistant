@@ -1,0 +1,916 @@
+import random
+import re
+import json
+from functools import lru_cache
+from urllib.parse import quote_plus
+from pathlib import Path
+from typing import Any, Dict, List, Optional
+
+# ----------------------------------------
+# ASSET DEFINITIONS
+# ----------------------------------------
+ALL_ASSETS = [
+    # 预设 5 个（用于 Response1.1 的按钮）
+    {"key": "gold", "label": "Gold", "ticker": "XAU/USD", "market": "futures", "icon": "G"},
+    {"key": "bitcoin", "label": "Bitcoin", "ticker": "BTC", "market": "crypto", "icon": "B"},
+    {"key": "ethereum", "label": "Ethereum", "ticker": "ETH", "market": "crypto", "icon": "E"},
+    {"key": "us stocks", "label": "US Stocks", "ticker": "GOOGL", "market": "stocks", "icon": "S"},
+    {"key": "indices", "label": "Indices", "ticker": "SPY", "market": "stocks", "icon": "I"},
+    # Expand assets - 可扩展资产（示例，后续可在此列表直接新增）
+    {"key": "00 token", "label": "00 Token - United States dollar", "ticker": "X:00USD", "market": "crypto"},
+    {"key": "1inch", "label": "1inch - United States dollar", "ticker": "X:1INCHUSD", "market": "crypto"},
+    {"key": "agilent", "label": "Agilent Technologies Inc.", "ticker": "A", "market": "stocks"},
+    {"key": "alcoa", "label": "Alcoa Corporation", "ticker": "AA", "market": "stocks"},
+    {"key": "apple", "label": "Apple Inc", "ticker": "AAPL", "market": "stocks"},
+    {"key": "aed-aud", "label": "United Arab Emirates dirham - Australian dollar", "ticker": "C:AEDAUD", "market": "forex"},
+    {"key": "aed-bhd", "label": "United Arab Emirates dirham - Bahraini dinar", "ticker": "C:AEDBHD", "market": "forex"},
+]
+
+# 用户模糊输入时用于按钮的列表（保持预设 5 个）
+ASSET_CHIPS = [
+    {"key": a["key"], "label": a["label"], "icon": a.get("icon", "")}
+    for a in ALL_ASSETS[:5]
+]
+
+
+def _build_asset_maps() -> Dict[str, Dict[str, Dict[str, str]]]:
+    by_label: Dict[str, Dict[str, str]] = {}
+    by_key: Dict[str, Dict[str, str]] = {}
+    by_ticker: Dict[str, Dict[str, str]] = {}
+    by_name: Dict[str, Dict[str, str]] = {}
+    for a in ALL_ASSETS:
+        label = (a.get("label") or "").strip()
+        key = (a.get("key") or "").strip()
+        ticker = (a.get("ticker") or "").strip()
+        market = (a.get("market") or "").strip().lower()
+        if label:
+            by_label[label.lower()] = a
+            by_name[label.lower()] = a
+        if key:
+            by_key[key.lower()] = a
+        if ticker:
+            by_ticker[ticker.lower()] = a
+            by_ticker[ticker.lower().replace(":", "")] = a
+        a["market"] = market or "stocks"
+    return {"by_label": by_label, "by_key": by_key, "by_ticker": by_ticker, "by_name": by_name}
+
+
+_ASSET_MAPS = _build_asset_maps()
+
+# ----------------------------------------
+# RESPONSE TEMPLATES
+# ----------------------------------------
+RESPONSE1_TEMPLATES = [
+    "I understand your question. Before I can interpret it in a healthier way for you, let's first take a look at the overall market environment.\nIf you're ready, we can go through it step by step.",
+    "I see what you're asking. To frame this properly, it will help to quickly review some key market signals first.\nShall we begin?",
+    "This is an important question. Before I answer, let's briefly look at what's currently happening in the market so that the interpretation makes more sense.\nAre you ready?",
+    "I've picked up your question. To give you a clearer perspective, I'd first like to take a quick look at the overall market environment.\nShall we go through it together?",
+]
+
+RESPONSE1_1_PROMPT = (
+    "You've asked a broad market-related question, which is totally fine.\n"
+    "To give you a clearer perspective, could you first choose which area you're most interested in?"
+)
+
+SOCIAL_EXPLANATION_TEMPLATES = [
+    "Safeguard uses a score that evaluates these discussions based on both intensity and emotional tone.",
+    "At this stage, Safeguard proceeds using a dedicated score that summarizes social media discussions within a single framework.",
+    "The Safeguard Social Media Score considers not only the volume of conversations, but also their tone.",
+    "This assessment is based on the score Safeguard uses to make sense of social discussions.",
+    "Here, Safeguard relies on a score designed to help interpret social media activity more clearly.",
+]
+
+# Response3 新闻过渡选项
+RESPONSE3_NEWS_TRANSITION_OPTIONS = [
+    # Option 1 (Most regulator-friendly)
+    "This score reflects the general market sentiment. Let's now review the news that is shaping this sentiment together.",
+    
+    # Option 2 (Soft, conversational tone)
+    "The sentiment we see here may not be sufficient on its own. Let's quickly review the news together to complete the context.",
+    
+    # Option 3 (Awareness-focused)
+    "Market sentiment appears to be forming in this direction. To understand what's behind it, we can move to the news section.",
+    
+    # Option 4 (User control + safe language)
+    "This chart provides a framework. Shall we complete that framework by reviewing the related news together?",
+    
+    # Option 5 (Shortest & safest)
+    "Let's now review the news driving this sentiment together.",
+]
+
+# Response4: 询问用户是否要探索更多
+RESPONSE4_ASK_LOGIN_OPTIONS = [
+    "Want to explore more tools and insights? I can take you to the Dashboard.",
+    "Ready to dig deeper? Let's jump to the Dashboard for more views.",
+    "Would you like to explore more features on the Dashboard?",
+    "We can continue to the Dashboard to explore more insights. Want to go?",
+]
+
+# 🔥 Response4.1: 用户选择否后，询问是否要使用其他功能
+RESPONSE4_1_OTHER_FEATURES_OPTIONS = [
+    "No problem! Would you like to explore other features instead? You can check out the Dashboard for a comprehensive market overview.",
+    "That's okay! Feel free to explore our Dashboard for real-time market data, or ask me about another asset.",
+    "Sure thing! You can still explore our Dashboard to see market trends, or let me know if you'd like to learn about another asset.",
+    "Understood! Would you like to visit the Dashboard for more market insights, or ask about a different topic?",
+]
+
+# 🔥 其他功能选项
+OTHER_FEATURE_CHIPS = [
+    {"key": "dashboard", "label": "Go to Homepage", "icon": "📊", "action": "navigate", "path": "/"},
+    {"key": "calendar", "label": "View Calendar", "icon": "📅", "action": "navigate", "path": "/calendar"},
+    {"key": "new_asset", "label": "Ask about another asset", "icon": "🔄", "action": "restart"},
+    {"key": "ai_chat", "label": "Try AI Chat", "icon": "🤖", "action": "navigate", "path": "/ai-chat"},
+]
+
+# ----------------------------------------
+# HELPERS
+# ----------------------------------------
+def _normalize(text: str) -> str:
+    return text.lower().strip()
+
+
+def _ambiguous_or_unstructured_(text: str) -> bool:
+    lowered = _normalize(text)
+    greetings = ["hello", "hi", "hey", "what can you do", "help", "???"]
+
+    if lowered in greetings:
+        return True
+
+    if len(lowered.split()) <= 2:
+        return True
+
+    return False
+
+
+def _extract_asset(text: str) -> Optional[str]:
+    lowered = _normalize(text)
+    # 先在全部资产中查找（精确匹配 key/label/ticker）
+    for a in ALL_ASSETS:
+        key = (a.get("key") or "").lower()
+        label = (a.get("label") or "").lower()
+        ticker = (a.get("ticker") or "").lower().replace(":", "")
+        if key and re.search(rf"\b{re.escape(key)}\b", lowered):
+            return a["label"]
+        if label and re.search(rf"\b{re.escape(label)}\b", lowered):
+            return a["label"]
+        if ticker and len(ticker) >= 2:
+            if re.search(rf"\b{re.escape(ticker)}\b", lowered.replace(" ", "")):
+                return a["label"]
+
+    def similar(a: str, b: str) -> bool:
+        if abs(len(a) - len(b)) > 2:
+            return False
+        diff = sum(x != y for x, y in zip(a, b))
+        return diff <= 2
+
+    # 模糊匹配（key/label）
+    for a in ALL_ASSETS:
+        if similar(lowered, (a.get("key") or "").lower()) or similar(lowered, (a.get("label") or "").lower()):
+            return a["label"]
+
+    return None
+
+
+def _infer_stage_from_history(messages: List[Dict[str, str]]) -> str:
+    """
+    🔥 改进版：基于消息历史推断当前阶段
+    
+    关键修复：
+    1. 检查最后的 assistant 消息类型（如果存在）
+    2. 按优先级从高到低匹配关键词
+    3. 添加更多诊断日志
+    """
+    assistant_msgs = [m for m in messages if m.get("role") == "assistant"]
+    
+    # 🔥 新增：打印最后 3 条消息用于调试
+    print(f"[DEBUG] Last 3 messages:")
+    for m in messages[-3:]:
+        role = m.get("role", "unknown")
+        content = (m.get("content", "") or "")[:100]
+        print(f"  {role}: {content}")
+    
+    if not assistant_msgs:
+        print(f"[DEBUG] No assistant messages, returning HOME_INIT")
+        return "HOME_INIT"
+
+    last_assistant_msg = assistant_msgs[-1]
+    last_a = _normalize(last_assistant_msg.get("content", "") or "")
+    
+    print(f"[DEBUG] Last assistant message (normalized): {last_a[:100]}")
+
+    # 🔥 3. Response4.1 - 其他功能询问
+    other_features_keywords = [
+        "explore other features",
+        "check out the dashboard",
+        "visit the dashboard",
+        "ask about another asset",
+        "explore our dashboard"
+    ]
+    if any(keyword in last_a for keyword in other_features_keywords):
+        print(f"[DEBUG] Detected stage: OTHER_FEATURES")
+        return "OTHER_FEATURES"
+
+    # 🔥 4. Response4 - Explore more/Dashboard
+    login_keywords = [
+        "explore more",
+        "jump to the dashboard",
+        "explore features on the dashboard",
+        "go to the dashboard",
+        "continue to the dashboard"
+    ]
+    if any(keyword in last_a for keyword in login_keywords):
+        print(f"[DEBUG] Detected stage: ASK_LOGIN")
+        return "ASK_LOGIN"
+
+    # 6. 🔥 Response3 - 新闻过渡
+    news_keywords = [
+        "review the news driving this sentiment",
+        "let's quickly review the news together",
+        "move to the news section",
+        "shall we complete that framework by reviewing",
+        "market sentiment appears to be forming",
+        "this score reflects the general market sentiment",
+        "browse through the articles",  # 前端 Response3 后添加的跟进消息
+        "click continue when you're ready to proceed"  # 前端 Response3 后添加的跟进消息
+    ]
+    if any(keyword in last_a for keyword in news_keywords):
+        print(f"[DEBUG] Detected stage: TO_NEWS")
+        return "TO_NEWS"
+
+    # 7. 🔥 Response2 - Social Context（关键修复）
+    # 检查多个可能的标识符
+    social_keywords = [
+        "social environment around",
+        "social media score",
+        "safeguard uses a score",
+        "safeguard social media score",
+        "looks like today",
+        "continue and see what's happening in the news",  # legacy front-end follow-up prompt
+        "would you like to continue",  # current front-end follow-up prompt
+    ]
+    
+    # 🔥 新增：检查倒数第二条消息是否是 Response2
+    if len(assistant_msgs) >= 2:
+        second_last = _normalize(assistant_msgs[-2].get("content", "") or "")
+        if any(kw in second_last for kw in social_keywords):
+            # 如果倒数第二条是 Response2，检查最后一条是否是 "Continue" 提示
+            if "ready to see the news" in last_a or "shall we take one more step" in last_a:
+                print(f"[DEBUG] Detected stage: SOCIAL_CONTEXT (from continuation prompt)")
+                return "SOCIAL_CONTEXT"
+    
+    # 检查最后一条消息
+    if any(kw in last_a for kw in social_keywords):
+        print(f"[DEBUG] Detected stage: SOCIAL_CONTEXT")
+        return "SOCIAL_CONTEXT"
+
+    # 6. Response1.1 - Need tag
+    if "choose which area you're most interested in" in last_a:
+        print(f"[DEBUG] Detected stage: NEED_TAG")
+        return "NEED_TAG"
+
+    print(f"[DEBUG] No stage matched, returning HOME_INIT")
+    return "HOME_INIT"
+
+
+def _infer_last_asset_from_history(messages: List[Dict[str, str]]) -> Optional[str]:
+    """
+    从消息历史中提取最近提到的资产
+    """
+    # 1) 从用户消息中查找
+    for m in reversed(messages):
+        content = m.get("content", "") or ""
+        asset = _extract_asset(content)
+        if asset:
+            print(f"[DEBUG] Found asset from user message: {asset}")
+            return asset
+
+    # 2) 从 assistant 的 Response2 中提取
+    assistant_msgs = [m for m in messages if m.get("role") == "assistant"]
+    for m in reversed(assistant_msgs):
+        txt = m.get("content", "") or ""
+        match = re.search(r"around\s+([A-Za-z ]+)\s+looks like today", txt, re.IGNORECASE)
+        if match:
+            guess = match.group(1).strip()
+            normalized = _extract_asset(guess)
+            asset = normalized or guess
+            print(f"[DEBUG] Found asset from assistant message: {asset}")
+            return asset
+
+    print(f"[DEBUG] No asset found in history")
+    return None
+
+
+def _is_affirm(text: str) -> bool:
+    lowered = _normalize(text)
+    return lowered in ["yes", "y", "sure", "ok", "okay", "let's go", "go", "proceed", "show", "show chart", "continue"]
+
+
+def _is_decline(text: str) -> bool:
+    lowered = _normalize(text)
+    return lowered in ["no", "n", "not now", "later", "skip", "don't", "dont"]
+
+
+# ----------------------------------------
+# BUILDERS
+# ----------------------------------------
+def _build_response1(unclear: bool, add_continue: bool = False, asset: Optional[str] = None) -> Dict[str, Any]:
+    template = RESPONSE1_1_PROMPT if unclear else random.choice(RESPONSE1_TEMPLATES)
+    payload: Dict[str, Any] = {
+        "success": True,
+        "source": "rule_based_v1",
+        "type": "response1_1_select_asset" if unclear else "response1_context_only",
+        "reply": template,
+    }
+    if unclear:
+        payload["assets"] = ASSET_CHIPS
+    if add_continue:
+        chip: Dict[str, Any] = {"label": "Continue", "icon": "→"}
+        if asset:
+            chip["action"] = "continue_asset"
+            chip["asset"] = asset
+        payload["chips"] = [chip]
+    if asset:
+        payload["asset"] = asset
+    return payload
+
+
+_POSITIVE_THRESHOLD = 0.15
+_NEGATIVE_THRESHOLD = -0.15
+
+
+_ASSET_LABEL_TO_TICKER = {lbl: info.get("ticker", "") for lbl, info in _ASSET_MAPS["by_label"].items()}
+_ASSET_LABEL_TO_MARKET = {lbl: info.get("market", "stocks") for lbl, info in _ASSET_MAPS["by_label"].items()}
+
+
+def _asset_to_ticker(asset: str) -> str:
+    raw = (asset or "").strip()
+    if not raw:
+        return ""
+
+    lowered = raw.lower().strip()
+    # 先按标签映射
+    mapped = _ASSET_LABEL_TO_TICKER.get(lowered)
+    if mapped:
+        return mapped.upper()
+
+    # 再按 ticker 直接反查（跳过长度 <2 的短 ticker，避免误匹配）
+    if len(lowered) >= 2:
+        info = _ASSET_MAPS.get("by_ticker", {}).get(lowered)
+        if info and info.get("ticker"):
+            return info["ticker"].upper()
+
+    # Handle patterns like "X:00USD" or "CRYPTO:BTC".
+    upper = raw.upper().strip()
+    if ":" in upper:
+        prefix, value = upper.split(":", 1)
+        if prefix in {"X", "C", "CRYPTO", "FOREX"} and value:
+            return value.strip()
+
+    # Handle patterns like "Bitcoin (BTC)".
+    match = re.search(r"\(([A-Z0-9]{2,10})\)", upper)
+    if match:
+        return match.group(1)
+
+    return upper
+
+
+def _asset_to_market(asset: str) -> str:
+    lowered = (asset or "").strip().lower()
+    # 优先按标签，再按 ticker 反查
+    if lowered in _ASSET_LABEL_TO_MARKET:
+        return _ASSET_LABEL_TO_MARKET[lowered]
+    if len(lowered) >= 2:
+        by_ticker = _ASSET_MAPS.get("by_ticker", {})
+        info = by_ticker.get(lowered)
+        if info and info.get("market"):
+            return info["market"]
+    return "stocks"
+
+
+def _asset_to_route(asset: Optional[str]) -> str:
+    ticker = _asset_to_ticker(asset or "")
+    market = _asset_to_market(asset or "")
+    name = quote_plus((asset or "").strip() or ticker or "Asset")
+    symbol = quote_plus(ticker or "")
+    if market == "futures":
+        return f"/analysis/futures?symbol={symbol}&name={name}"
+    return f"/analysis/ticker?symbol={symbol}&name={name}&market={market}"
+
+
+def _classify_sentiment(score: float) -> str:
+    if score > _POSITIVE_THRESHOLD:
+        return "positive"
+    if score < _NEGATIVE_THRESHOLD:
+        return "negative"
+    return "neutral"
+
+
+def _classify_intensity(article_count: int) -> str:
+    if article_count >= 50:
+        return "High"
+    if article_count >= 20:
+        return "Medium"
+    return "Low"
+
+
+def _format_label(label: str) -> str:
+    lowered = (label or "").strip().lower()
+    if not lowered:
+        return "Neutral"
+    return lowered.capitalize()
+
+
+def _trend_icon(trend: str) -> str:
+    normalized = (trend or "").strip().lower()
+    if normalized == "positive":
+        return "up"
+    if normalized == "negative":
+        return "down"
+    return "flat"
+
+
+@lru_cache(maxsize=3)
+def _load_news_sentiment_feed(market: str) -> List[Dict[str, Any]]:
+    """
+    Load mock AlphaVantage NEWS_SENTIMENT data from backend/_lib.
+
+    Avoid hardcoding filenames by discovering `mock_news_sentiment_*.json` files and
+    selecting the one that matches the requested market.
+    """
+    lib_dir = Path(__file__).resolve().parents[2] / "_lib"
+    candidates = list(lib_dir.glob("mock_news_sentiment_*.json"))
+    if not candidates:
+        return []
+
+    selected: Optional[Path] = None
+    normalized_market = (market or "").strip().lower()
+    for path in candidates:
+        # e.g. news_sentiment_crypto.json -> "crypto"
+        stem = path.stem  # mock_news_sentiment_crypto
+        if stem.startswith("mock_news_sentiment_"):
+            suffix = stem.replace("mock_news_sentiment_", "", 1).lower()
+            if suffix == normalized_market:
+                selected = path
+                break
+
+    # If market doesn't match any discovered file, just pick the first available.
+    mock_file = selected or candidates[0]
+    try:
+        with open(mock_file, "r", encoding="utf-8") as handle:
+            payload = json.load(handle)
+    except Exception:
+        return []
+
+    items = payload.get("feed") or payload.get("items") or []
+    return items if isinstance(items, list) else []
+
+
+def _compute_sentiment_stats_from_feed(asset: str, feed_items: List[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
+    asset_symbol = _asset_to_ticker(asset)
+    if not asset_symbol:
+        return None
+
+    per_day_scores: Dict[str, List[float]] = {}
+    total_articles = 0
+
+    for item in feed_items:
+        date_str = item.get("time_published")
+        if not isinstance(date_str, str) or not re.match(r"^\d{8}T\d{6}$", date_str):
+            continue
+
+        date_key = f"{date_str[0:4]}-{date_str[4:6]}-{date_str[6:8]}"
+
+        ticker_sentiments = item.get("ticker_sentiments") or item.get("ticker_sentiment") or []
+        if not isinstance(ticker_sentiments, list):
+            continue
+
+        for ts in ticker_sentiments:
+            if not isinstance(ts, dict):
+                continue
+
+            ticker = (ts.get("ticker") or "").upper()
+            if ticker.startswith("CRYPTO:") or ticker.startswith("FOREX:"):
+                ticker = ticker.split(":", 1)[1]
+
+            if ticker != asset_symbol:
+                continue
+
+            raw_score = ts.get("ticker_sentiment_score")
+            if raw_score is None:
+                raw_score = ts.get("sentiment_score")
+            try:
+                score = float(raw_score or 0)
+            except Exception:
+                score = 0.0
+
+            per_day_scores.setdefault(date_key, []).append(score)
+            total_articles += 1
+
+    if not per_day_scores:
+        return None
+
+    sorted_days = sorted(per_day_scores.keys())
+    daily_averages = [sum(per_day_scores[d]) / len(per_day_scores[d]) for d in sorted_days]
+
+    average = sum(daily_averages) / len(daily_averages)
+    latest = daily_averages[-1]
+    previous = daily_averages[-2] if len(daily_averages) > 1 else latest
+
+    trend = "neutral"
+    if latest > previous + 0.05:
+        trend = "positive"
+    elif latest < previous - 0.05:
+        trend = "negative"
+
+    label = _classify_sentiment(latest)
+
+    return {
+        "symbol": asset_symbol,
+        "latest": round(latest, 3),
+        "average": round(average, 3),
+        "articles": total_articles,
+        "label": label,
+        "trend": trend,
+    }
+
+
+def _extract_recent_news(asset: str, limit: int = 3) -> List[Dict[str, Any]]:
+    """
+    Return up to `limit` most recent news items for the given asset from mock NEWS_SENTIMENT feeds.
+    """
+    asset_symbol = _asset_to_ticker(asset)
+    if not asset_symbol or limit <= 0:
+        return []
+
+    best_items: List[Dict[str, Any]] = []
+
+    for market in ("crypto", "forex", "stocks"):
+        feed_items = _load_news_sentiment_feed(market)
+        matched: List[Dict[str, Any]] = []
+
+        for item in feed_items:
+            ticker_sentiments = item.get("ticker_sentiments") or item.get("ticker_sentiment") or []
+            if not isinstance(ticker_sentiments, list):
+                continue
+
+            found = False
+            for ts in ticker_sentiments:
+                if not isinstance(ts, dict):
+                    continue
+                ticker = (ts.get("ticker") or "").upper()
+                if ticker.startswith("CRYPTO:") or ticker.startswith("FOREX:"):
+                    ticker = ticker.split(":", 1)[1]
+                if ticker == asset_symbol:
+                    found = True
+                    break
+
+            if not found:
+                continue
+
+            time_published = item.get("time_published") or ""
+            matched.append(
+                {
+                    "title": item.get("title"),
+                    "url": item.get("url"),
+                    "source": item.get("source"),
+                    "time_published": time_published,
+                }
+            )
+
+        matched.sort(key=lambda x: x.get("time_published") or "", reverse=True)
+        matched = matched[:limit]
+
+        if len(matched) > len(best_items):
+            best_items = matched
+
+    return best_items[:limit]
+
+
+def _social_card(asset: str) -> Dict[str, Any]:
+    best_stats: Optional[Dict[str, Any]] = None
+    best_articles = -1
+
+    for market in ("crypto", "forex", "stocks"):
+        feed_items = _load_news_sentiment_feed(market)
+        stats = _compute_sentiment_stats_from_feed(asset, feed_items)
+        if not stats:
+            continue
+        if stats["articles"] > best_articles:
+            best_stats = stats
+            best_articles = stats["articles"]
+
+    if not best_stats:
+        return {
+            "asset": asset,
+            "symbol": _asset_to_ticker(asset) or asset,
+            "latest": 0.0,
+            "average": 0.0,
+            "articles": 0,
+            "label": "neutral",
+            "trend": "neutral",
+            "latest_text": "0.000 (Neutral)",
+            "average_text": "0.000",
+            "articles_text": "0",
+            "trend_icon": "flat",
+            "score": 0.0,
+            "tone": "neutral",
+            "intensity": "Low",
+        }
+
+    label_display = _format_label(best_stats["label"])
+    latest_value = float(best_stats["latest"])
+    average_value = float(best_stats["average"])
+    articles_value = int(best_stats["articles"])
+
+    intensity = _classify_intensity(int(best_stats["articles"]))
+    return {
+        **best_stats,
+        "asset": asset,
+        # --- fields to match the UI card (Latest / Average / Articles) ---
+        "latest_text": f"{latest_value:.3f} ({label_display})",
+        "average_text": f"{average_value:.3f}",
+        "articles_text": str(articles_value),
+        "trend_icon": _trend_icon(best_stats["trend"]),
+        "score": best_stats["latest"],
+        "tone": best_stats["label"],
+        "intensity": intensity,
+    }
+
+
+def _build_response2(asset: str, include_news: bool = False) -> Dict[str, Any]:
+    opener = f"Great - let's take a look at what the social environment around {asset} looks like today."
+    payload: Dict[str, Any] = {
+        "success": True,
+        "source": "rule_based_v1",
+        "type": "response2_asset_overview",
+        "asset": asset,
+        "reply": opener,
+        "social_explanation": random.choice(SOCIAL_EXPLANATION_TEMPLATES),
+        "social_card": _social_card(asset),
+    }
+    if include_news:
+        news_items = _extract_recent_news(asset, limit=3)
+        if news_items:
+            payload["news"] = news_items
+            payload["news_limit"] = 3
+        else:
+            payload["news"] = []
+            payload["news_message"] = "No recent related news; discussion volume may be low."
+    return payload
+
+
+# 🔥 Response3: 从社交环境过渡到新闻展示（您负责的核心功能）
+def _build_response3_to_news(asset: Optional[str]) -> Dict[str, Any]:
+    """
+    构建 Response3：从 Social Context 过渡到新闻展示
+    
+    前端会根据 type="response3_transition_to_news" 展示新闻（对话气泡）
+    
+    Args:
+        asset: 当前讨论的资产名称（例如 "Bitcoin", "Gold"）
+        
+    Returns:
+        {
+            "success": True,
+            "type": "response3_transition_to_news",
+            "reply": "Let's now review the news...",
+            "asset": "Bitcoin"
+        }
+    """
+    # 🔥 随机选择一个过渡文本（5个选项）
+    msg = random.choice(RESPONSE3_NEWS_TRANSITION_OPTIONS)
+    
+    payload: Dict[str, Any] = {
+        "success": True,
+        "source": "rule_based_v1",
+        "type": "response3_transition_to_news",  # 🔥 前端识别标志
+        "reply": msg,
+    }
+    
+    # 传递资产信息给前端
+    if asset:
+        payload["asset"] = asset
+        news_items = _extract_recent_news(asset, limit=3)
+        payload["news"] = news_items
+        payload["news_limit"] = 3
+        if not news_items:
+            payload["news_message"] = "No recent related news; discussion volume may be low."
+    
+    return payload
+
+
+# 🔥 Response4: 询问用户是否要探索更多
+def _build_response4_ask_login(asset: Optional[str]) -> Dict[str, Any]:
+    """
+    构建 Response4：新闻展示后询问用户是否要继续探索
+    
+    前端会根据 type="response4_ask_login" 显示探索询问和 Yes/No 按钮
+    
+    Args:
+        asset: 当前讨论的资产名称
+        
+    Returns:
+        包含探索询问和操作按钮的响应
+    """
+    msg = random.choice(RESPONSE4_ASK_LOGIN_OPTIONS)
+    target_asset = asset or "Gold"
+    
+    payload: Dict[str, Any] = {
+        "success": True,
+        "source": "rule_based_v1",
+        "type": "response4_ask_login",
+        "reply": msg,
+        "cta": "Would you like to explore more on the Dashboard?",
+        "actions": [
+            {
+                "key": "go_dashboard",
+                "label": "Go to Dashboard",
+                "icon": "✓",
+                "action": "navigate",
+                "path": _asset_to_route(target_asset),
+            },
+            {"key": "maybe_later", "label": "Maybe Later", "icon": "✗", "action": "continue"},
+        ],
+    }
+    
+    payload["asset"] = target_asset
+    
+    return payload
+
+
+# 🔥 Response4.1: 用户选择不登录后，询问是否要使用其他功能
+def _build_response4_1_other_features(asset: Optional[str]) -> Dict[str, Any]:
+    """
+    构建 Response4.1：用户选择不登录后，提供其他功能选项
+    
+    前端会根据 type="response4_1_other_features" 显示其他功能选项
+    
+    Args:
+        asset: 当前讨论的资产名称
+        
+    Returns:
+        包含其他功能选项的响应
+    """
+    msg = random.choice(RESPONSE4_1_OTHER_FEATURES_OPTIONS)
+    
+    payload: Dict[str, Any] = {
+        "success": True,
+        "source": "rule_based_v1",
+        "type": "response4_1_other_features",
+        "reply": msg,
+        "features": OTHER_FEATURE_CHIPS,
+    }
+    
+    if asset:
+        payload["asset"] = asset
+    
+    return payload
+
+
+# ----------------------------------------
+# MAIN ENTRY
+# ----------------------------------------
+def generate_chat_reply_new(messages: List[Dict[str, str]]) -> Optional[Dict[str, Any]]:
+    """
+    State machine routing
+    """
+    if not messages:
+        return _build_response1(unclear=True)
+
+    user_messages = [m for m in messages if m.get("role") == "user"]
+    if not user_messages:
+        return _build_response1(unclear=True)
+
+    last_msg = user_messages[-1].get("content", "") or ""
+    asset = _extract_asset(last_msg)
+
+    is_first_user_turn = len(user_messages) == 1
+    stage = _infer_stage_from_history(messages)
+    last_asset = _infer_last_asset_from_history(messages)
+
+    print(f"[DEBUG] Stage: {stage}, Last message: '{last_msg}', Asset: {asset}, Last asset: {last_asset}")
+
+    # 首轮阶段的 continue 处理：仅在起始阶段（Home/Need Tag）且有资产时触发，直接进入 Response2（社交卡+score）
+    if (
+        stage in ["HOME_INIT", "NEED_TAG"]
+        and _normalize(last_msg) in ["continue", "next", "go", "yes", "proceed", "let's go", "okay", "ok"]
+        and last_asset
+    ):
+        return _build_response2(last_asset, include_news=False)
+
+    # 第一次用户输入
+    if is_first_user_turn:
+        if asset:
+            return _build_response1(unclear=False, add_continue=True, asset=asset)
+        if _ambiguous_or_unstructured_(last_msg):
+            return _build_response1(unclear=True)
+        return _build_response1(unclear=True)
+
+    # 关键修复：在特定阶段优先处理 yes/no 回复，避免被误识别为资产
+    # ASK_LOGIN 阶段的 yes/no 处理
+    if stage == "ASK_LOGIN":
+        if _is_affirm(last_msg):
+            target_asset = asset or last_asset or _infer_last_asset_from_history(messages)
+            return {
+                "success": True,
+                "source": "rule_based_v1",
+                "type": "response4_navigate_dashboard",
+                "reply": "Great! Redirecting you to the Dashboard...",
+                "action": "navigate",
+                "path": _asset_to_route(target_asset)
+            }
+        if _is_decline(last_msg):
+            print(f"[DEBUG] User declined login, showing other features for asset: {last_asset}")
+            return _build_response4_1_other_features(last_asset)
+        # 如果不是 yes/no，检查是否是资产（继续下面的逻辑）
+
+    # 🔥 用户提供了新资产，直接跳转到 Response2
+    # 但要排除简单的肯定/否定回复被误识别的情况
+    if asset and not _is_affirm(last_msg) and not _is_decline(last_msg):
+        return _build_response2(asset)
+
+    # 初始阶段
+    if stage in ["HOME_INIT", "NEED_TAG"]:
+        if _ambiguous_or_unstructured_(last_msg) or len(_normalize(last_msg).split()) <= 3:
+            return _build_response1(unclear=True)
+        return _build_response1(unclear=True)
+
+    # 🔥 Response2 之后 → Response3
+    if stage == "SOCIAL_CONTEXT":
+        # 检查是否是继续命令
+        if _normalize(last_msg) in ["continue", "next", "go", "yes", "show news", "proceed", "let's go", "okay", "ok"]:
+            print(f"[DEBUG] Transitioning to Response3 for asset: {last_asset}")
+            return _build_response3_to_news(last_asset)
+        
+        # 等待用户确认
+        return {
+            "success": True,
+            "source": "rule_based_v1",
+            "type": "waiting_user_confirmation",
+            "reply": "Would you like to continue?",
+            "cta": True
+        }
+
+    # 🔥 Response3 之后 → Response4 (询问登录)
+    if stage == "TO_NEWS":
+        # 用户点击 Continue 或确认后，进入 Response4 询问登录
+        if _normalize(last_msg) in ["continue", "next", "go", "yes", "proceed", "let's go", "okay", "ok"]:
+            target_asset = asset or last_asset or _infer_last_asset_from_history(messages)
+            print(f"[DEBUG] After Response3, moving to Response4 (ask login) for asset: {target_asset}")
+            return _build_response4_ask_login(target_asset)
+        
+        # 等待用户确认
+        return {
+            "success": True,
+            "source": "rule_based_v1",
+            "type": "waiting_user_confirmation",
+            "reply": "Take your time reviewing the news. When you're ready, let me know!",
+            "cta": True
+        }
+
+    # 🔥 ASK_LOGIN 阶段已在上面优先处理，这里只需要重复询问
+    if stage == "ASK_LOGIN":
+        # 其他输入（不是 yes/no），重复询问
+        return _build_response4_ask_login(last_asset)
+
+    # 🔥 Response4.1 - 其他功能选择
+    if stage == "OTHER_FEATURES":
+        lowered = _normalize(last_msg)
+        
+        # 用户选择去 Dashboard
+        if "dashboard" in lowered:
+            return {
+                "success": True,
+                "source": "rule_based_v1",
+                "type": "response4_1_navigate_dashboard",
+                "reply": "Sure! Taking you to the Dashboard for a comprehensive market overview.",
+                "action": "navigate",
+                "path": "/dashboard"
+            }
+        
+        # 用户选择询问其他资产
+        if "another asset" in lowered or "new asset" in lowered or "different" in lowered:
+            return {
+                "success": True,
+                "source": "rule_based_v1",
+                "type": "response4_1_restart",
+                "reply": "Of course! What asset would you like to explore? Try: Gold, Bitcoin, Ethereum, US Stocks, or Indices.",
+                "assets": ASSET_CHIPS
+            }
+        
+        # 用户选择 AI Chat
+        if "ai chat" in lowered or "chat" in lowered:
+            return {
+                "success": True,
+                "source": "rule_based_v1",
+                "type": "response4_1_navigate_ai_chat",
+                "reply": "Great choice! Redirecting you to our AI Chat for more in-depth conversations.",
+                "action": "navigate",
+                "path": "/ai-chat"
+            }
+        
+        # 其他输入，重复显示选项
+        return _build_response4_1_other_features(last_asset)
+
+    # Fallback
+    return _build_response1(unclear=True)

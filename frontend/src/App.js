@@ -11,6 +11,7 @@ import Signup from './pages/Signup';
 import Dashboard from './pages/Dashboard';
 import Preferences from './pages/Preferences';
 import Pricing from './pages/Pricing';
+import Checkout from './pages/Checkout';
 import ProtectedRoute from './components/ProtectedRoute';
 import AIChatOllama from './pages/AIChatOllama';
 import AIChatbot from './components/AIchatbot';
@@ -19,6 +20,9 @@ import FuturesAnalyze from './pages/Analysis/FuturesAnalyze';
 import TickerAnalyze from './pages/Analysis/TickerAnalyze';
 import CalendarPage from './pages/CalendarPage';
 import Userguide from './pages/Userguide';
+import LandingChat_new from './pages/LandingChat_new';
+import PaymentSuccess from './pages/PaymentSuccess';
+import PaymentCancel from './pages/PaymentCancel';
 import ProfileSection from './pages/ProfileSection';
 
 function AppShell() {
@@ -32,9 +36,11 @@ function AppShell() {
       <main className="flex-1 py-[64px] px-4">
         <Routes>
           <Route path="/" element={<ComprehensiveTable isLandingPage={true} />} />
+          <Route path="/landing-chat" element={<LandingChat_new />} />
           <Route path="/login" element={<Login />} />
           <Route path="/signup" element={<Signup />} />
           <Route path="/pricing" element={<Pricing />} />
+          <Route path="/checkout" element={<Checkout />} />
           <Route
             path="/dashboard"
             element={
@@ -69,6 +75,8 @@ function AppShell() {
           }
         />
           <Route path="/userguide" element={<Userguide />} />
+          <Route path="/payment/success" element={<PaymentSuccess />} />
+          <Route path="/payment/cancel" element={<PaymentCancel />} />
         </Routes>
       </main>
       {!hideAI && <AIChatbot />}
