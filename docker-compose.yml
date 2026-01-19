@@ -58,7 +58,10 @@ services:
     environment:
       - CHOKIDAR_USEPOLLING=true
       - WATCHPACK_POLLING=true
+      - VITE_STRIPE_PUBLISHABLE_KEY=${STRIPE_PUBLISHABLE_KEY}
       - VITE_API_BASE=http://localhost:8000
+    env_file:
+      - .env
     depends_on:
       - backend
     command: ["npm", "run", "dev", "--", "--host", "0.0.0.0"]
@@ -76,7 +79,7 @@ services:
       - db
       - db-init
     restart: unless-stopped
-    command: ["bash", "./data/wait-for-db-init.sh"]
+    entrypoint: ["/bin/bash", "-lc", "dos2unix /app/data/wait-for-db-init.sh 2>/dev/null || sed -i 's/\\r$//' /app/data/wait-for-db-init.sh; bash /app/data/wait-for-db-init.sh"]
 
   ollama:
     build:
