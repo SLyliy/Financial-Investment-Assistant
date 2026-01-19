@@ -392,10 +392,10 @@ if __name__ == "__main__":
         print("conn created")
         run_schema(conn)
         run_procedures(conn)
-       
+        data_insert(conn)
         
         # Run asset preference initialization scripts
         run_asset_preference_scripts()
-        run_stripe_tables(conn)
+        
         print("Scripts executed successfully.")
         conn.close()

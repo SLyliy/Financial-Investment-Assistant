@@ -130,10 +130,25 @@ class ApiService {
   }
 
   // Get user's selected preference assets (crypto, stocks, forex, futures)
-  async getUserPreferenceAssets(username) {
-    return this.makeRequest(`/users/${username}/preference-assets`, {
-      method: 'GET',
-    });
+  async getUserPreferenceAssets(username, token = null) {
+    const storedToken =
+      token ||
+      localStorage.getItem('cryptoai_access_token') ||
+      localStorage.getItem('access_token');
+
+    const headers = {};
+    if (storedToken) {
+      headers['Authorization'] = `Bearer ${storedToken}`;
+    }
+
+    return this.makeRequest(
+      `/users/${username}/preference-assets`,
+      {
+        method: 'GET',
+        headers,
+      },
+      '/v1'
+    );
   }
 
   // Get market summary with technical indicators

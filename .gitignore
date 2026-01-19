@@ -1,11 +1,6 @@
-# Environment variables
-.env
-.env.local
-.env.*.local
 
-# Docker
-docker-compose.yml
-docker-compose.override.yml
+
+
 
 # 数据库数据
 pgdata/
@@ -51,7 +46,7 @@ logs/
 ollama_data/
 
 # 大文件和数据文件
-*.csv
+
 backend/_lib/*.json  # ← 添加这行
 *.parquet
 *.pickle

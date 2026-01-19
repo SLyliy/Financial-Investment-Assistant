@@ -107,6 +107,7 @@ const Navbar = () => {
         <div className="flex items-center justify-between">
           <div className="flex items-center gap-4">
             <motion.div whileHover={{ scale: 1.05 }} whileTap={{ scale: 0.95 }}>
+              {/* Use shared Logo component to keep branding consistent */}
               <Link to="/" className="flex items-center gap-2">
                 <FaBitcoin className="text-3xl text-indigo-500 drop-shadow-[0_0_10px_rgba(102,126,234,0.5)]" />
                 <span className="text-xl font-bold bg-gradient-to-r from-indigo-500 to-purple-600 bg-clip-text text-transparent">
@@ -152,13 +153,33 @@ const Navbar = () => {
           <div className="hidden md:flex items-center gap-3">
             {user ? (
               <>
-                <motion.div whileHover={{ scale: 1.05 }} whileTap={{ scale: 0.95 }}>
-                  <Button 
-                    variant="outline" 
-                    onClick={() => navigate('/userguide')}
-                    className="bg-indigo-500/20 border-indigo-500/50 hover:bg-indigo-500/30 hover:border-indigo-500/70 text-base font-semibold"
-                  >
+              <motion.div whileHover={{ scale: 1.05 }} whileTap={{ scale: 0.95 }}>
+                <Button 
+                  variant="outline" 
+                  onClick={() => navigate('/landing-chat')}
+                  className="bg-indigo-500/20 border-indigo-500/50 hover:bg-indigo-500/30 hover:border-indigo-500/70 text-base font-semibold"
+                >
+                  Chat
+                </Button>
+              </motion.div>
+
+              <motion.div whileHover={{ scale: 1.05 }} whileTap={{ scale: 0.95 }}>
+                <Button 
+                  variant="outline" 
+                  onClick={() => navigate('/userguide')}
+                  className="bg-indigo-500/20 border-indigo-500/50 hover:bg-indigo-500/30 hover:border-indigo-500/70 text-base font-semibold"
+                >
                     Guide
+                  </Button>
+                </motion.div>
+
+                <motion.div whileHover={{ scale: 1.05 }} whileTap={{ scale: 0.95 }}>
+                <Button 
+                  variant="outline" 
+                  onClick={() => navigate('/pricing')}
+                  className="bg-indigo-500/20 border-indigo-500/50 hover:bg-indigo-500/30 hover:border-indigo-500/70 text-base font-semibold"
+                >
+                    Pricing
                   </Button>
                 </motion.div>
 
@@ -204,10 +225,6 @@ const Navbar = () => {
                       <FaCog className="text-base" />
                       <span>Preferences</span>
                     </DropdownMenuItem>
-                    <DropdownMenuItem onClick={() => navigate('/profile')}>
-                      <FaUser className="text-base" />
-                      <span>Profile</span>
-                    </DropdownMenuItem>
                     <DropdownMenuItem onClick={() => navigate('/pricing')}>
                       <FaCreditCard className="text-base" />
                       <span>Pricing</span>
@@ -225,13 +242,33 @@ const Navbar = () => {
               </>
             ) : (
               <>
-                <motion.div whileHover={{ scale: 1.05 }} whileTap={{ scale: 0.95 }}>
-                  <Button 
-                    variant="outline" 
-                    onClick={() => navigate('/userguide')}
-                    className="bg-indigo-500/20 border-indigo-500/50 hover:bg-indigo-500/30 hover:border-indigo-500/70 text-base font-semibold"
-                  >
+              <motion.div whileHover={{ scale: 1.05 }} whileTap={{ scale: 0.95 }}>
+                <Button 
+                  variant="outline" 
+                  onClick={() => navigate('/landing-chat')}
+                  className="bg-indigo-500/20 border-indigo-500/50 hover:bg-indigo-500/30 hover:border-indigo-500/70 text-base font-semibold"
+                >
+                  Chat
+                </Button>
+              </motion.div>
+
+              <motion.div whileHover={{ scale: 1.05 }} whileTap={{ scale: 0.95 }}>
+                <Button 
+                  variant="outline" 
+                  onClick={() => navigate('/userguide')}
+                  className="bg-indigo-500/20 border-indigo-500/50 hover:bg-indigo-500/30 hover:border-indigo-500/70 text-base font-semibold"
+                >
                     Guide
+                  </Button>
+                </motion.div>
+
+                <motion.div whileHover={{ scale: 1.05 }} whileTap={{ scale: 0.95 }}>
+                <Button 
+                  variant="outline" 
+                  onClick={() => navigate('/pricing')}
+                  className="bg-indigo-500/20 border-indigo-500/50 hover:bg-indigo-500/30 hover:border-indigo-500/70 text-base font-semibold"
+                >
+                    Pricing
                   </Button>
                 </motion.div>
 
@@ -337,6 +374,14 @@ const Navbar = () => {
                         className="w-full bg-indigo-500/20 border-indigo-500/50 hover:bg-indigo-500/30 hover:border-indigo-500/70 text-base font-semibold"
                       >
                         User Guide
+                      </Button>
+
+                      <Button 
+                        variant="outline" 
+                        onClick={() => { navigate('/pricing'); setIsOpen(false); }} 
+                        className="w-full bg-indigo-500/20 border-indigo-500/50 hover:bg-indigo-500/30 hover:border-indigo-500/70 text-base font-semibold"
+                      >
+                        Pricing
                       </Button>
 
                       <Button variant="secondary" onClick={() => { navigate('/login'); setIsOpen(false); }} className="w-full">
