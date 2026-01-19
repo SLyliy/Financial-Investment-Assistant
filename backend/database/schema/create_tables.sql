@@ -36,6 +36,69 @@ CREATE TABLE IF NOT EXISTS auth.users (
     influencer_code TEXT NULL REFERENCES auth.influencer_codes(code)
 );
 
+-- =========================
+-- Billing / Orders / Influencer commissions
+-- =========================
+CREATE SCHEMA IF NOT EXISTS billing;
+
+-- One row per successful payment (idempotent via provider + provider_payment_id)
+CREATE TABLE IF NOT EXISTS billing.orders (
+    order_id BIGSERIAL PRIMARY KEY,
+
+    buyer_user_id BIGINT NOT NULL REFERENCES auth.users(user_id),
+
+    provider TEXT NOT NULL,                       -- 'stripe' / 'paypal' / 'wise'
+    provider_payment_id TEXT NOT NULL,            -- payment intent / capture id / etc
+    amount_cents BIGINT NOT NULL CHECK (amount_cents >= 0),
+    currency CHAR(3) NOT NULL DEFAULT 'USD',
+
+    status TEXT NOT NULL DEFAULT 'paid' CHECK (status IN ('paid', 'refunded', 'failed')),
+    created_at TIMESTAMPTZ DEFAULT now(),
+    updated_at TIMESTAMPTZ DEFAULT now(),
+
+    UNIQUE (provider, provider_payment_id)
+);
+
+-- One row per order that generated commission (ledger/audit table)
+CREATE TABLE IF NOT EXISTS billing.influencer_commissions (
+    commission_id BIGSERIAL PRIMARY KEY,
+
+    order_id BIGINT NOT NULL REFERENCES billing.orders(order_id) ON DELETE CASCADE,
+
+    influencer_code TEXT NOT NULL REFERENCES auth.influencer_codes(code),
+    gross_amount_cents BIGINT NOT NULL CHECK (gross_amount_cents >= 0),
+    commission_rate NUMERIC(5,4) NOT NULL DEFAULT 0.30,
+    commission_cents BIGINT NOT NULL CHECK (commission_cents >= 0),
+
+    status TEXT NOT NULL DEFAULT 'earned' CHECK (status IN ('pending', 'earned', 'paid', 'reversed')),
+    created_at TIMESTAMPTZ DEFAULT now(),
+    updated_at TIMESTAMPTZ DEFAULT now(),
+
+    UNIQUE (order_id)
+);
+
+-- Fast summary table for admin panel dashboards
+CREATE TABLE IF NOT EXISTS billing.influencer_balances (
+    influencer_code TEXT PRIMARY KEY REFERENCES auth.influencer_codes(code),
+
+    usage_count BIGINT NOT NULL DEFAULT 0,
+    total_sales_cents BIGINT NOT NULL DEFAULT 0,
+    total_commission_cents BIGINT NOT NULL DEFAULT 0,
+
+    pending_commission_cents BIGINT NOT NULL DEFAULT 0,
+    earned_commission_cents BIGINT NOT NULL DEFAULT 0,
+
+    updated_at TIMESTAMPTZ DEFAULT now()
+);
+
+CREATE INDEX IF NOT EXISTS idx_orders_buyer_user ON billing.orders(buyer_user_id);
+CREATE INDEX IF NOT EXISTS idx_commissions_code ON billing.influencer_commissions(influencer_code);
+
+ALTER TABLE auth.influencer_codes
+ADD COLUMN IF NOT EXISTS influencer_user_id BIGINT REFERENCES auth.users(user_id);
+
+
+
 -- Stores metadata about data sources. It also tracks when the
 -- source was created and last updated.
 CREATE TABLE IF NOT EXISTS metadata.data_sources (

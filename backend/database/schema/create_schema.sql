@@ -7,24 +7,24 @@
  * Date: 26-06-2025
 */
 
--- 1. 首先确保postgres角色存在并设置正确的密码
+-- 1. é¦–å…ˆç¡®ä¿�postgresè§’è‰²å­˜åœ¨å¹¶è®¾ç½®æ­£ç¡®çš„å¯†ç �
 DO $$
 BEGIN
     IF NOT EXISTS (SELECT FROM pg_catalog.pg_roles WHERE rolname = 'postgres') THEN
         CREATE ROLE postgres WITH LOGIN SUPERUSER CREATEDB CREATEROLE PASSWORD 'password123';
-        RAISE NOTICE '✅ Created postgres user with superuser privileges';
+        RAISE NOTICE 'âœ… Created postgres user with superuser privileges';
     ELSE
-        -- 更新现有postgres角色的密码和权限
+        -- æ›´æ–°çŽ°æœ‰postgresè§’è‰²çš„å¯†ç �å’Œæ�ƒé™�
         ALTER ROLE postgres WITH LOGIN SUPERUSER CREATEDB CREATEROLE PASSWORD 'password123';
-        RAISE NOTICE '✅ Updated postgres user attributes and password';
+        RAISE NOTICE 'âœ… Updated postgres user attributes and password';
     END IF;
 END $$;
 
--- 2. 启用必要的扩展
+-- 2. å�¯ç”¨å¿…è¦�çš„æ‰©å±•
 CREATE EXTENSION IF NOT EXISTS pgcrypto;
-CREATE EXTENSION IF NOT EXISTS timescaledb;
+-- CREATE EXTENSION IF NOT EXISTS timescaledb;
 
--- 3. 创建所有必要的schemas
+-- 3. åˆ›å»ºæ‰€æœ‰å¿…è¦�çš„schemas
 CREATE SCHEMA IF NOT EXISTS auth;
 CREATE SCHEMA IF NOT EXISTS metadata;
 CREATE SCHEMA IF NOT EXISTS raw_data;
