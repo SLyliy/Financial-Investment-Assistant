@@ -117,6 +117,40 @@ export const paymentService = {
   },
 
   /**
+   * 创建 PayPal 订单
+   */
+  async createPaypalOrder(planKey) {
+    try {
+      console.log('💰 Creating PayPal order for:', planKey);
+      const response = await apiClient.post('/v1/paypal/create-order', {
+        plan_key: planKey,
+      });
+      console.log('✅ PayPal Order Response:', response.data);
+      return response.data;
+    } catch (error) {
+      console.error('❌ Create PayPal order error:', error.response?.data || error.message);
+      throw error;
+    }
+  },
+
+  /**
+   * 捕获 PayPal 订单
+   */
+  async capturePaypalOrder(orderId) {
+    try {
+      console.log('💰 Capturing PayPal order:', orderId);
+      const response = await apiClient.post('/v1/paypal/capture-order', {
+        order_id: orderId,
+      });
+      console.log('✅ PayPal Capture Response:', response.data);
+      return response.data;
+    } catch (error) {
+      console.error('❌ Capture PayPal order error:', error.response?.data || error.message);
+      throw error;
+    }
+  },
+
+  /**
    * 获取用户订阅信息
    */
   async getUserSubscription(username) {

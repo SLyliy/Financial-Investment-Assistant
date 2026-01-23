@@ -1,9 +1,10 @@
 import React from 'react';
 import AppleGooglePayButton from './AppleGooglePayButton';
+import PayPalButton from './PayPalButton';
 
 /**
  * 支付方式选择器
- * 用于显示多种支付方式（Apple Pay、Google Pay、卡支付）
+ * 用于显示多种支付方式（Apple Pay、Google Pay、PayPal、卡支付）
  */
 const PaymentMethodSelector = ({
   amount,
@@ -37,6 +38,17 @@ const PaymentMethodSelector = ({
             onSuccess={onExpressPaymentSuccess}
             onError={onExpressPaymentError}
             forceShow={forceShowExpressCheckout}
+          />
+        </div>
+      )}
+
+      {/* PayPal 支付 */}
+      {showExpressCheckout && (
+        <div>
+          <PayPalButton
+            planKey={planKey}
+            onSuccess={onExpressPaymentSuccess}
+            onError={onExpressPaymentError}
           />
         </div>
       )}

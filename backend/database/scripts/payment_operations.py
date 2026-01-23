@@ -10,6 +10,7 @@ from dotenv import load_dotenv
 from datetime import datetime, timedelta
 from typing import Dict, Optional
 import stripe
+from application.services.paypal_service import PaypalService
 
 load_dotenv()
 
@@ -188,6 +189,77 @@ def create_stripe_checkout_session(
             cursor.close()
         if conn:
             conn.close()
+
+
+def create_paypal_order(
+    user_id: int,
+    plan_key: str
+) -> Dict:
+    """
+    创建 PayPal 订单
+    """
+    conn = None
+    cursor = None
+    try:
+        conn = _get_conn()
+        cursor = conn.cursor(cursor_factory=RealDictCursor)
+        
+        # 1. 查询套餐信息
+        cursor.execute("""
+            SELECT plan_key, price_cents, currency
+            FROM payments.plans
+            WHERE plan_key = %s AND is_active = TRUE
+        """, (plan_key,))
+        
+        plan = cursor.fetchone()
+        if not plan:
+            return {'success': False, 'message': f'Plan {plan_key} not found'}
+            
+        # 2. 调用 PayPal Service 创建订单
+        service = PaypalService()
+        amount = f"{plan['price_cents'] / 100:.2f}"
+        currency = plan['currency'].upper()
+        
+        order = service.create_order(amount, currency)
+        
+        # 获取 approve 链接
+        approval_url = next((link['href'] for link in order['links'] if link['rel'] == 'approve'), None)
+        
+        return {
+            'success': True,
+            'order_id': order['id'],
+            'approval_url': approval_url
+        }
+        
+    except Exception as e:
+        print(f"Error creating paypal order: {e}")
+        return {'success': False, 'message': str(e)}
+    finally:
+        if cursor: cursor.close()
+        if conn: conn.close()
+
+
+def capture_paypal_order(order_id: str) -> Dict:
+    """
+    捕获 PayPal 订单
+    """
+    try:
+        service = PaypalService()
+        capture = service.capture_order(order_id)
+        
+        if capture['status'] == 'COMPLETED':
+            return {
+                'success': True, 
+                'capture_id': capture['id'], 
+                'status': capture['status'],
+                'payer': capture.get('payer', {})
+            }
+        else:
+            return {'success': False, 'message': 'Payment not completed', 'details': capture}
+            
+    except Exception as e:
+        print(f"Error capturing paypal order: {e}")
+        return {'success': False, 'message': str(e)}
 
 
 def get_checkout_session_details(session_id: str) -> Dict:

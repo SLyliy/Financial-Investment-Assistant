@@ -1462,3 +1462,54 @@ async def get_payment_methods_stats(
     except Exception as e:
         print(f"Error getting payment methods stats: {e}")
         raise HTTPException(status_code=500, detail=str(e))
+
+@router.post("/paypal/create-order", tags=["Payments"])
+async def create_paypal_order(
+    request: Request,
+    current_user: dict = Depends(get_current_user_from_bearer)
+):
+    """创建 PayPal 订单"""
+    try:
+        body = await request.json()
+        plan_key = body.get("plan_key")
+        
+        if not plan_key:
+            raise HTTPException(status_code=400, detail="plan_key is required")
+            
+        result = payment_operations.create_paypal_order(
+            user_id=current_user["user_id"],
+            plan_key=plan_key
+        )
+        
+        if not result["success"]:
+            raise HTTPException(status_code=400, detail=result["message"])
+            
+        return result
+        
+    except Exception as e:
+        print(f"Error creating PayPal order: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
+
+@router.post("/paypal/capture-order", tags=["Payments"])
+async def capture_paypal_order(
+    request: Request,
+    current_user: dict = Depends(get_current_user_from_bearer)
+):
+    """捕获 PayPal 订单"""
+    try:
+        body = await request.json()
+        order_id = body.get("order_id")
+        
+        if not order_id:
+            raise HTTPException(status_code=400, detail="order_id is required")
+            
+        result = payment_operations.capture_paypal_order(order_id)
+        
+        if not result["success"]:
+            raise HTTPException(status_code=400, detail=result["message"])
+            
+        return result
+        
+    except Exception as e:
+        print(f"Error capturing PayPal order: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
