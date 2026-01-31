@@ -54,6 +54,30 @@ class UserLoginRequest(BaseModel):
     password: str
 
 
+class OtpSendRequest(BaseModel):
+    """
+    Request model for sending OTP to an email.
+    """
+    email: EmailStr
+
+
+class OtpVerifyRequest(BaseModel):
+    """
+    Request model for verifying OTP and issuing an IdP token.
+    """
+    email: EmailStr
+    code: str
+
+
+class OtpExchangeRequest(BaseModel):
+    """
+    Request model for exchanging IdP token for app JWT.
+    """
+    idp_token: str
+
+
+
+
 class UserLogoutRequest(BaseModel):
     """
     Request model for user logout (currently unused).
@@ -88,6 +112,16 @@ class UserResponse(BaseModel):
     email: str
     full_name: str
     is_active: bool
+
+
+class OtpExchangeResponse(BaseModel):
+    """
+    Response model for OTP login exchange.
+    """
+    success: bool
+    message: str
+    access_token: str
+    user: UserResponse
 
 
 class Exchange(str, Enum):

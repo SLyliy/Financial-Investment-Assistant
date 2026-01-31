@@ -92,6 +92,41 @@ class ApiService {
     };
   }
 
+  async sendOtp(email) {
+    return this.makeRequest('/otp/send', {
+      method: 'POST',
+      body: JSON.stringify({ email }),
+    });
+  }
+
+  async verifyOtp(email, code) {
+    return this.makeRequest('/otp/verify', {
+      method: 'POST',
+      body: JSON.stringify({ email, code }),
+    });
+  }
+
+  async exchangeOtp(idpToken) {
+    return this.makeRequest('/otp/exchange', {
+      method: 'POST',
+      body: JSON.stringify({ idp_token: idpToken }),
+    });
+  }
+
+  async sendSignupOtp(email) {
+    return this.makeRequest('/otp/send-signup', {
+      method: 'POST',
+      body: JSON.stringify({ email }),
+    });
+  }
+
+  async verifySignupOtp(email, code) {
+    return this.makeRequest('/otp/verify-signup', {
+      method: 'POST',
+      body: JSON.stringify({ email, code }),
+    });
+  }
+
   async logout(token) {
     return this.makeRequest('/logout', {
       method: 'POST',

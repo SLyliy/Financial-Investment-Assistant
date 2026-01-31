@@ -5,11 +5,11 @@ import { FaArrowLeft, FaCheck, FaCreditCard, FaLock, FaShieldAlt } from 'react-i
 import PaymentMethodSelector from '../components/payment/PaymentMethodSelector';
 import { paymentService } from '../services/paymentService';
 
-// ✅ 加载 Stripe.js（使用 CDN）
+// Load Stripe.js (CDN)
 const loadStripeFromCDN = () => {
   return new Promise((resolve, reject) => {
     if (window.Stripe) {
-      console.log('🔑 Stripe already loaded');
+      console.log('Stripe already loaded');
       resolve(true);
       return;
     }
@@ -21,16 +21,16 @@ const loadStripeFromCDN = () => {
     script.onload = () => {
       const key = import.meta.env.VITE_STRIPE_PUBLISHABLE_KEY;
       if (!key) {
-        console.error('❌ VITE_STRIPE_PUBLISHABLE_KEY is not defined');
+        console.error('VITE_STRIPE_PUBLISHABLE_KEY is not defined');
         reject(new Error('Stripe key not configured'));
         return;
       }
-      console.log('🔑 Stripe loaded from CDN with key:', key.substring(0, 20) + '...');
+      console.log('Stripe loaded from CDN with key:', key.substring(0, 20) + '...');
       resolve(true);
     };
 
     script.onerror = () => {
-      console.error('❌ Failed to load Stripe.js from CDN');
+      console.error('Failed to load Stripe.js from CDN');
       reject(new Error('Failed to load Stripe'));
     };
 
@@ -53,12 +53,12 @@ const Checkout = () => {
   useEffect(() => {
     loadStripeFromCDN()
       .then(() => {
-        console.log('✅ Stripe loaded successfully');
+        console.log('Stripe loaded successfully');
         setStripeLoaded(true);
         setStripeLoading(false);
       })
       .catch((err) => {
-        console.error('❌ Stripe loading error:', err);
+        console.error('Stripe loading error:', err);
         setError('Failed to initialize payment system');
         setStripeLoading(false);
       });
@@ -98,7 +98,7 @@ const Checkout = () => {
     : null;
 
   const handleExpressPaymentSuccess = (paymentIntentId) => {
-    console.log('✅ Express payment succeeded:', paymentIntentId);
+    console.log('Express payment succeeded:', paymentIntentId);
     navigate('/payment/success', {
       state: { 
         paymentIntentId,
@@ -109,7 +109,7 @@ const Checkout = () => {
   };
 
   const handleExpressPaymentError = (errorMessage) => {
-    console.error('❌ Express payment failed:', errorMessage);
+    console.error('Express payment failed:', errorMessage);
     setError(errorMessage);
     setTimeout(() => setError(null), 3000);
   };
@@ -119,7 +119,7 @@ const Checkout = () => {
       setLoading(true);
       setError(null);
 
-      console.log('💳 Starting card payment for:', planKey);
+      console.log('Starting card payment for:', planKey);
 
       const data = await paymentService.createCheckoutSession(
         planKey,
@@ -129,13 +129,13 @@ const Checkout = () => {
       );
 
       if (data.success && data.session_url) {
-        console.log('✅ Redirecting to Stripe Checkout:', data.session_url);
+        console.log('Redirecting to Stripe Checkout:', data.session_url);
         window.location.href = data.session_url;
       } else {
         throw new Error(data.error || 'Failed to create checkout session');
       }
     } catch (err) {
-      console.error('❌ Checkout error:', err);
+      console.error('Checkout error:', err);
       setError(err.response?.data?.error || err.message || 'Failed to process payment');
     } finally {
       setLoading(false);
@@ -176,7 +176,7 @@ const Checkout = () => {
 
   return (
     <div className="min-h-screen flex flex-col md:flex-row">
-      {/* 左侧：套餐信息 */}
+      {/* Left: Plan Info */}
       <div className="w-full md:w-[45%] bg-gradient-to-br from-[#0f0f23] via-[#1a1a2e] to-[#16213e] p-8 md:p-12">
         <Link 
           to="/pricing" 
@@ -259,7 +259,7 @@ const Checkout = () => {
         </div>
       </div>
 
-      {/* 右侧：支付表单 */}
+      {/* Right: Payment */}
       <div className="w-full md:w-[55%] bg-white p-8 md:p-12 flex flex-col justify-center">
         <div className="max-w-md mx-auto w-full">
           <h2 className="text-2xl font-bold text-gray-900 mb-2">Choose payment method</h2>
@@ -275,7 +275,6 @@ const Checkout = () => {
             </motion.div>
           )}
 
-          {/* ✅ 支付方式选择器 */}
           <PaymentMethodSelector
             amount={priceInCents}
             currency="USD"
