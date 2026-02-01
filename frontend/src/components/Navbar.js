@@ -311,6 +311,11 @@ const Navbar = () => {
                       <Button variant="secondary" onClick={() => { navigate('/dashboard'); setIsOpen(false); }} className="w-full">
                         Dashboard
                       </Button>
+                      <motion.div whileHover={{ scale: 1.05 }} whileTap={{ scale: 0.95 }}>
+                        <Button variant="secondary" onClick={() => navigate('/market-shake')}>
+                          Market Shake
+                        </Button>
+                      </motion.div>
                       <Button variant="secondary" onClick={() => { navigate('/preferences'); setIsOpen(false); }} className="w-full justify-start">
                         <FaCog />
                         Preferences

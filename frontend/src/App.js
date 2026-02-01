@@ -20,6 +20,8 @@ import TickerAnalyze from './pages/Analysis/TickerAnalyze';
 import CalendarPage from './pages/CalendarPage';
 import Userguide from './pages/Userguide';
 import ProfileSection from './pages/ProfileSection';
+import MarketShake from './pages/MarketShake';
+
 
 function AppShell() {
   const location = useLocation();
@@ -58,6 +60,14 @@ function AppShell() {
                 <ProfileSection />
               </ProtectedRoute>
           } />
+          <Route
+            path="/market-shake"
+            element={
+              <ProtectedRoute>
+                <MarketShake />
+              </ProtectedRoute>
+            }
+          />
           <Route path="/ai-chat" element={<AIChatOllama />} />
           <Route path="/analysis/ticker" element={<TickerAnalyze />} />
           <Route path="/analysis/futures" element={<FuturesAnalyze />} />

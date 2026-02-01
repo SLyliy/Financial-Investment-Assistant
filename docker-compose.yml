@@ -59,8 +59,10 @@ services:
       - CHOKIDAR_USEPOLLING=true
       - WATCHPACK_POLLING=true
       - VITE_API_BASE=http://localhost:8000
+      - VITE_MARKET_SHAKE_URL=http://localhost:8501
     depends_on:
       - backend
+      - market_shake
     command: ["npm", "run", "dev", "--", "--host", "0.0.0.0"]
 
   data:
@@ -96,6 +98,15 @@ services:
     environment:
       - OLLAMA_HOST=0.0.0.0
       - OLLAMA_ORIGINS=*
+
+  market_shake:
+    build:
+      context: ./market-shake-streamlit
+    ports:
+      - 8501:8501
+    environment:
+      - FRED_API_KEY=62728a61d49e8b94d2e8c11d6b52175d
+      - MARKET_SHAKE_SHOW_REFRESH=false
     
 volumes:
   pgdata:
