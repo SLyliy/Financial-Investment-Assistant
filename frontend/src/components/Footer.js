@@ -307,6 +307,9 @@ const Footer = () => {
               <p className="flex items-center gap-1 justify-center md:justify-start">
                 © {currentYear} Safe Guard. Made with <FaHeart className="text-red-500" /> for the crypto community.
               </p>
+              <p className="mt-2 text-xs text-muted-foreground">
+                Safeguard does not provide investment advice. All insights are for informational purposes only.
+              </p>
             </div>
             <div className="flex flex-wrap justify-center md:justify-end gap-4 text-sm text-muted-foreground">
               <span className="flex items-center gap-1">

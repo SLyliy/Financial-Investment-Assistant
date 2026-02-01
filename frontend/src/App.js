@@ -82,7 +82,7 @@ function AppShell() {
         </Routes>
       </main>
       {!hideAI && <AIChatbot />}
-      <Footer />
+      <Footer showLandingDisclaimer={path === '/'} />
     </div>
   );
 }
