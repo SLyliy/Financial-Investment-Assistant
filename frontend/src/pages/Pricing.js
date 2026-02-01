@@ -97,7 +97,8 @@ const Pricing = () => {
       name: 'Premium',
       price: '$49.99',
       period: 'USD / month',
-      yearlyPrice: null,
+      yearlyPrice: '$375',
+      yearlyPeriod: '/ year',
       description: 'Advanced features for power users',
       icon: <FaCrown />,
       features: [

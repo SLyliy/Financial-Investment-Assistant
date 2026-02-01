@@ -91,9 +91,9 @@ const Checkout = () => {
     premium: {
       name: 'Premium',
       plan_key_monthly: 'premium_monthly',
-      plan_key_yearly: null,
+      plan_key_yearly: 'premium_yearly',
       monthlyPrice: 4999,
-      yearlyPrice: null,
+      yearlyPrice: 37500,
       features: [
         'All Basic features included',
         'Advanced analysis modules',

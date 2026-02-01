@@ -44,6 +44,15 @@ VALUES
     'Premium monthly subscription'
   ),
   (
+    'premium_yearly', 'premium', 'yearly', 37500, 'USD',
+    365,
+    -1, -1,
+    'full',
+    TRUE, TRUE,
+    TRUE, TRUE,
+    'Premium yearly subscription'
+  ),
+  (
     'enterprise_monthly', 'enterprise', 'monthly', 2500, 'USD',
     30,
     -1, -1,
