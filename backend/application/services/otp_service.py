@@ -4,7 +4,6 @@ import secrets
 import hashlib
 from typing import Dict, Any
 
-import requests
 import smtplib
 from email.message import EmailMessage
 
@@ -32,33 +31,6 @@ def _hash_code(email: str, code: str) -> str:
 
 def _generate_code(length: int = 6) -> str:
     return "".join(secrets.choice("0123456789") for _ in range(length))
-
-
-def _send_via_sendgrid(to_email: str, code: str) -> None:
-    api_key = os.getenv("SENDGRID_API_KEY")
-    from_email = os.getenv("SENDGRID_FROM_EMAIL")
-
-    if not api_key or not from_email:
-        raise RuntimeError("SendGrid configuration missing (SENDGRID_API_KEY / SENDGRID_FROM_EMAIL)")
-
-    subject = "Your login code"
-    body = f"Your verification code is: {code}\n\nThis code will expire soon."
-
-    payload = {
-        "personalizations": [{"to": [{"email": to_email}]}],
-        "from": {"email": from_email},
-        "subject": subject,
-        "content": [{"type": "text/plain", "value": body}],
-    }
-
-    resp = requests.post(
-        "https://api.sendgrid.com/v3/mail/send",
-        headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"},
-        json=payload,
-        timeout=10,
-    )
-    if resp.status_code >= 400:
-        raise RuntimeError(f"SendGrid error: {resp.status_code} {resp.text}")
 
 
 def _send_via_smtp(to_email: str, code: str) -> None:
@@ -111,7 +83,7 @@ def send_otp(email: str) -> Dict[str, Any]:
     if os.getenv("SMTP_HOST"):
         _send_via_smtp(email, code)
     else:
-        _send_via_sendgrid(email, code)
+        raise RuntimeError("SMTP configuration missing (SMTP_HOST/SMTP_USER/SMTP_PASS/SMTP_FROM)")
 
     return {"success": True, "message": "OTP sent successfully."}
 
