@@ -4,6 +4,7 @@ import { useLocation, useNavigate, Link } from 'react-router-dom';
 import { FaArrowLeft, FaCheck, FaCreditCard, FaLock, FaShieldAlt } from 'react-icons/fa';
 import PaymentMethodSelector from '../components/payment/PaymentMethodSelector';
 import { paymentService } from '../services/paymentService';
+import { getApiBaseUrl, joinUrl } from '../services/apiBaseUrl';
 
 // Load Stripe.js (CDN)
 const loadStripeFromCDN = () => {
@@ -71,11 +72,12 @@ const Checkout = () => {
     }
   }, [plan, navigate]);
 
-  const planDetails = {
+  const initialPlanDetails = {
     basic: {
       name: 'Basic',
-      plan_key: 'basic',
-      monthlyPrice: 1990,
+      plan_key_monthly: 'basic_monthly',
+      plan_key_yearly: 'basic_yearly',
+      monthlyPrice: 1999,
       yearlyPrice: 14900,
       features: [
         'Unlimited News Analysis',
@@ -85,17 +87,101 @@ const Checkout = () => {
         'Custom Watchlists',
         'Price Alerts'
       ]
+    },
+    premium: {
+      name: 'Premium',
+      plan_key_monthly: 'premium_monthly',
+      plan_key_yearly: null,
+      monthlyPrice: 4999,
+      yearlyPrice: null,
+      features: [
+        'All Basic features included',
+        'Advanced analysis modules',
+        'Higher usage limits',
+        'Priority support',
+        'Advanced analytics',
+        'API access',
+        'Custom integrations'
+      ]
+    },
+    enterprise: {
+      name: 'Enterprise',
+      plan_key_monthly: 'enterprise_monthly',
+      plan_key_yearly: null,
+      monthlyPrice: 2500,
+      yearlyPrice: null,
+      features: [
+        'Multi-user access',
+        'Custom pricing and reporting',
+        'Dedicated account manager',
+        'SLA guarantee',
+        'On-premise deployment option',
+        'SSO & advanced security',
+        'Priority 24/7 support'
+      ]
     }
   };
 
+  const [planDetails, setPlanDetails] = useState(initialPlanDetails);
   const currentPlan = planDetails[plan] || planDetails.basic;
-  const isYearly = selectedBilling === 'yearly';
-  const planKey = `${currentPlan.plan_key}_${selectedBilling}`;
+  const hasYearly = currentPlan.yearlyPrice !== null && currentPlan.yearlyPrice !== undefined;
+  const isYearly = selectedBilling === 'yearly' && hasYearly;
+  const planKey = isYearly ? currentPlan.plan_key_yearly : currentPlan.plan_key_monthly;
   const priceInCents = isYearly ? currentPlan.yearlyPrice : currentPlan.monthlyPrice;
   const priceDisplay = (priceInCents / 100).toFixed(2);
   const monthlySavings = isYearly 
     ? ((currentPlan.monthlyPrice * 12 - currentPlan.yearlyPrice) / 100).toFixed(2) 
     : null;
+
+  useEffect(() => {
+    if (!hasYearly && selectedBilling === 'yearly') {
+      setSelectedBilling('monthly');
+    }
+  }, [hasYearly, selectedBilling]);
+
+  useEffect(() => {
+    let cancelled = false;
+    const loadPlans = async () => {
+      try {
+        const apiBaseUrl = getApiBaseUrl();
+        const response = await fetch(joinUrl(apiBaseUrl, '/v1/plans'));
+        if (!response.ok) throw new Error('Failed to load plans');
+        const data = await response.json();
+        if (!data?.success || !Array.isArray(data.plans)) {
+          throw new Error('Invalid plans response');
+        }
+
+        const nextDetails = { ...initialPlanDetails };
+        data.plans.forEach((planItem) => {
+          const tier = planItem.tier;
+          if (!nextDetails[tier]) return;
+          if (planItem.billing_cycle === 'monthly') {
+            nextDetails[tier] = {
+              ...nextDetails[tier],
+              plan_key_monthly: planItem.plan_key,
+              monthlyPrice: planItem.price_cents
+            };
+          }
+          if (planItem.billing_cycle === 'yearly') {
+            nextDetails[tier] = {
+              ...nextDetails[tier],
+              plan_key_yearly: planItem.plan_key,
+              yearlyPrice: planItem.price_cents
+            };
+          }
+        });
+
+        if (!cancelled) setPlanDetails(nextDetails);
+      } catch (err) {
+        console.error('Failed to load plan pricing:', err);
+      }
+    };
+
+    loadPlans();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   const handleExpressPaymentSuccess = (paymentIntentId) => {
     console.log('Express payment succeeded:', paymentIntentId);
@@ -244,10 +330,13 @@ const Checkout = () => {
             </button>
             <button
               onClick={() => setSelectedBilling('yearly')}
+              disabled={!hasYearly}
               className={`flex-1 py-2 px-4 rounded-lg font-medium transition-all ${
                 isYearly
                   ? 'bg-blue-600 text-white'
-                  : 'text-gray-400 hover:text-white'
+                  : hasYearly
+                    ? 'text-gray-400 hover:text-white'
+                    : 'text-gray-600 cursor-not-allowed'
               }`}
             >
               Yearly
