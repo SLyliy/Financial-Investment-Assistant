@@ -146,18 +146,28 @@ def create_stripe_checkout_session(
         if not plan:
             return {'success': False, 'message': f'Plan {plan_key} not found or inactive'}
         
-        # 2. 获取 Stripe Price ID (需要在环境变量中配置)
-        stripe_price_id = os.getenv(f"STRIPE_PRICE_{plan_key.upper()}")
-        if not stripe_price_id:
-            return {'success': False, 'message': f'Stripe Price ID not configured for {plan_key}'}
-        
-        # 3. 创建 Stripe Checkout Session
+        # 2. Build line item from plan pricing to keep UI and Stripe aligned.
+        interval = None
+        if plan['billing_cycle'] == 'monthly':
+            interval = 'month'
+        elif plan['billing_cycle'] == 'yearly':
+            interval = 'year'
+
+        price_data = {
+            'currency': plan['currency'].lower(),
+            'unit_amount': int(plan['price_cents']),
+            'product_data': {
+                'name': f"{plan['tier'].capitalize()} ({plan['billing_cycle']})"
+            }
+        }
+        if plan['billing_cycle'] != 'none' and interval:
+            price_data['recurring'] = {'interval': interval}
+
+        line_item = {'price_data': price_data, 'quantity': 1}
+
         session = stripe.checkout.Session.create(
             payment_method_types=['card'],
-            line_items=[{
-                'price': stripe_price_id,
-                'quantity': 1
-            }],
+            line_items=[line_item],
             mode='subscription' if plan['billing_cycle'] != 'none' else 'payment',
             success_url=success_url + '?session_id={CHECKOUT_SESSION_ID}',
             cancel_url=cancel_url,
