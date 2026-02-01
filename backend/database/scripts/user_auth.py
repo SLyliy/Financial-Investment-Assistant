@@ -21,6 +21,47 @@ SECRET_KEY = os.getenv("SECRET_KEY")
 ALGORITHM = os.getenv("ALGORITHM", "HS256")
 ACCESS_TOKEN_EXPIRE_MINUTES = int(os.getenv("ACCESS_TOKEN_EXPIRE_MINUTES", "30"))
 
+def _normalize_code(code):
+    if not code:
+        return None
+    code = str(code).strip()
+    return code if code else None
+
+def _is_valid_influencer_code(conn, code: str) -> bool:
+    """
+    DB-backed validation via auth.influencer_codes (preferred).
+    Fallback env var INFLUENCER_CODES=Ursh-01,Alex-02
+    Validation is case-insensitive.
+    """
+    code_norm = code.strip()
+    if not code_norm:
+        return False
+
+    # 1) DB-backed validation
+    try:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                SELECT 1
+                FROM auth.influencer_codes
+                WHERE LOWER(code) = LOWER(%s)
+                  AND is_active = TRUE
+                LIMIT 1;
+                """,
+                (code_norm,),
+            )
+            if cur.fetchone():
+                return True
+    except Exception:
+        pass
+
+    # 2) Env var fallback
+    codes_env = os.getenv("INFLUENCER_CODES", "")
+    if not codes_env.strip():
+        return False
+    allowed = {c.strip().lower() for c in codes_env.split(",") if c.strip()}
+    return code_norm.lower() in allowed
+
 
 # Function to create JWT access token for user
 # It creates a temporary session token based on the user details.
@@ -45,7 +86,7 @@ def create_access_token(data, expires_delta=None):
 # It checks if the username or email already exists, hashes the password,
 # and inserts the new user into the database.
 # Returns a success message or an error message if the operation fails.
-def user_signup(full_name, username, email, password):
+def user_signup(full_name, username, email, password, influencer_code=None):
     conn = None
     cursor = None
     try:
@@ -70,14 +111,24 @@ def user_signup(full_name, username, email, password):
         if cursor.fetchone():
             print("Username or email already exists.")
             return {"success": False, "message": "Username or email already exists."}
+        
+        code = _normalize_code(influencer_code)
+        user_type = "normal"
+        db_code = None
+
+        if code:
+            if not _is_valid_influencer_code(conn, code):
+                return {"success": False, "message": "Invalid influencer code."}
+            user_type = "special"
+            db_code = code
 
         # Inserting the new user into the database
         print("Inserting new user into the database...")
         cursor.execute("""
-            INSERT INTO auth.users (full_name, username, email, hashed_password, last_login_at)
-            VALUES (%s, %s, %s, %s, NOW())
+            INSERT INTO auth.users (full_name, username, email, hashed_password, last_login_at, user_type, influencer_code)
+            VALUES (%s, %s, %s, %s, NOW(), %s, %s)
             RETURNING user_id
-        """, (full_name, username, email, hashed_password))
+        """, (full_name, username, email, hashed_password, user_type, db_code))
 
         user_id = cursor.fetchone()[0] # type: ignore
 
@@ -113,7 +164,7 @@ def user_signup(full_name, username, email, password):
 # Function to handle user login
 # It checks if the email exists, verifies the password,
 # and returns a success message or an error message if the operation fails.
-def user_login(email, password):
+def user_login(email, password, influencer_code=None):
     conn = None
     cursor = None
     try:
@@ -156,14 +207,34 @@ def user_login(email, password):
 
         if bcrypt.checkpw(password.encode("utf-8"), hashed_password.encode("utf-8")):
 
-            cursor.execute(
-                """
-                UPDATE auth.users
-                SET last_login_at = NOW()
-                WHERE user_id = %s
-            """,
-                (user_id,),
-            )
+            code = _normalize_code(influencer_code)
+            if code:
+                if not _is_valid_influencer_code(conn, code):
+                    return {"success": False, "message": "Invalid influencer code."}
+
+                # Upgrade user + store influencer code
+                cursor.execute(
+                    """
+                    UPDATE auth.users
+                    SET user_type = 'special',
+                        influencer_code = %s,
+                        last_login_at = NOW(),
+                        updated_at = NOW()
+                    WHERE user_id = %s
+                    """,
+                    (code, user_id),
+                )
+            else:
+                # Normal login update
+                cursor.execute(
+                    """
+                    UPDATE auth.users
+                    SET last_login_at = NOW(),
+                        updated_at = NOW()
+                    WHERE user_id = %s
+                    """,
+                    (user_id,),
+                )
 
             conn.commit()
 
@@ -334,7 +405,9 @@ def get_user_details(access_token):
                 username,
                 email,
                 last_login_at,
-                is_active
+                is_active,
+                user_type,
+                influencer_code
             FROM auth.users
             WHERE user_id = %s
         """,
@@ -353,6 +426,8 @@ def get_user_details(access_token):
             "email": user_details[3],
             "last_login_at": user_details[4],
             "is_active": user_details[5],
+            "user_type": user_details[6],
+            "influencer_code": user_details[7]
         }
 
         return {"success": True, "user": user_dict}

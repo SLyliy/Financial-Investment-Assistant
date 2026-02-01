@@ -1,4 +1,4 @@
-from fastapi import FastAPI, HTTPException, Query, Body
+from fastapi import FastAPI, HTTPException, Query, Body, Depends, Request
 from fastapi.middleware.cors import CORSMiddleware
 from typing import Dict, Any, Optional
 from pydantic import BaseModel
@@ -11,7 +11,9 @@ from presentation import routes
 import psycopg2
 from psycopg2.extras import RealDictCursor
 import httpx
-
+from database.scripts import influencer_commission
+from database.scripts import user_auth
+import time
 from application.helper.logging import setup_logging, log_request, log_response, log_error
 from application.clients.polygon_client import PolygonClient
 from application.clients.twelvedata_client import TwelveDataClient
@@ -33,6 +35,29 @@ tags_metadata = [
 ]
 
 app = FastAPI(title="Safeguard AI Investment Assistant API", version="1.0", openapi_tags=tags_metadata)
+
+@app.middleware("http")
+async def log_all_requests(request: Request, call_next):
+    start_time = time.time()
+
+    # Log incoming request
+    logger.info(
+        f"🌐 REQUEST → {request.method} {request.url.path}"
+        f" | query={dict(request.query_params)}"
+    )
+
+    response = await call_next(request)
+
+    duration = round((time.time() - start_time) * 1000, 2)
+
+    # Log response
+    logger.info(
+        f"✅ RESPONSE ← {request.method} {request.url.path}"
+        f" | status={response.status_code}"
+        f" | {duration}ms"
+    )
+
+    return response
 
 app.add_middleware(
     CORSMiddleware,
@@ -722,3 +747,35 @@ async def get_reddit_posts(
     except Exception as e:
         log_error(logger, endpoint, e)
         raise HTTPException(status_code=500, detail=str(e))
+    
+class RecordPurchaseBody(BaseModel):
+    provider: str
+    provider_payment_id: str
+    amount_cents: int
+    currency: str = "USD"
+
+@app.post("/api/billing/record-purchase")
+async def record_purchase(
+    body: RecordPurchaseBody,
+    user_id: str = Depends(user_auth.get_current_user_id_from_cookie),
+):
+    """
+    Call this AFTER payment success.
+    Uses buyer's stored auth.users.influencer_code to decide commission.
+    """
+    buyer_user_id = int(user_id)
+
+    result = influencer_commission.record_paid_order_and_apply_commission(
+        buyer_user_id=buyer_user_id,
+        provider=body.provider,
+        provider_payment_id=body.provider_payment_id,
+        amount_cents=body.amount_cents,
+        currency=body.currency,
+        commission_rate=0.30,
+        activation_sales_threshold_cents=0,  # set e.g. 10000 for $100 threshold if you want
+    )
+
+    if not result.get("success"):
+        raise HTTPException(status_code=400, detail=result.get("message", "Failed to record purchase"))
+
+    return result

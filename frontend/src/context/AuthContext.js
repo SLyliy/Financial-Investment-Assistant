@@ -63,9 +63,9 @@ export const AuthProvider = ({ children }) => {
     }
   };
 
-  const login = async (email, password) => {
+  const login = async (email, password, influencerCode = "") => {
     try {
-      const response = await apiService.login({ email, password });
+      const response = await apiService.login({ email, password, influencerCode });
       
       if (response.success) {
         let preferences = null;
@@ -108,9 +108,9 @@ export const AuthProvider = ({ children }) => {
     }
   };
 
-  const signup = async (email, password, name, username) => {
+  const signup = async (email, password, name, username, influencerCode = "") => {
     try {
-      const response = await apiService.register({ email, password, name, username });
+      const response = await apiService.register({ email, password, name, username, influencerCode });
       
       if (response.success) {
         const userData = {
