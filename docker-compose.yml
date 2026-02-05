@@ -99,6 +99,7 @@ services:
     environment:
       - OLLAMA_HOST=0.0.0.0
       - OLLAMA_ORIGINS=*
+      - STRIPE_MOCK=true
     
 volumes:
   pgdata:

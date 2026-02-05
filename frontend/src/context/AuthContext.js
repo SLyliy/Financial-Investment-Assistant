@@ -161,7 +161,7 @@ export const AuthProvider = ({ children }) => {
     }
   };
 
-  const signup = async (email, password, name, username) => {
+  const signup = async (email, password, name, username, influencerCode = "") => {
     try {
       const response = await apiService.register({ email, password, name, username, influencerCode });
       

@@ -14,6 +14,8 @@ import httpx
 from database.scripts import influencer_commission
 from database.scripts import user_auth
 import time
+import uuid
+import os
 from application.helper.logging import setup_logging, log_request, log_response, log_error
 from application.clients.polygon_client import PolygonClient
 from application.clients.twelvedata_client import TwelveDataClient
@@ -23,6 +25,8 @@ from application.clients.deepseek_client import DeepSeekClient
 from application.clients.whale_tracking import BlockCypherClient
 from application.clients.news_sentiment import NewsSentimentClient
 from application.clients.reddit import RedditAPIClient
+
+
 
 logger = setup_logging()
 load_dotenv(dotenv_path='../../.env')
@@ -35,6 +39,10 @@ tags_metadata = [
 ]
 
 app = FastAPI(title="Safeguard AI Investment Assistant API", version="1.0", openapi_tags=tags_metadata)
+
+USE_STRIPE_MOCK = os.getenv("STRIPE_MOCK", "FALSE").lower() == "true"
+
+
 
 @app.middleware("http")
 async def log_all_requests(request: Request, call_next):
@@ -753,20 +761,60 @@ async def get_reddit_posts(
     
 class RecordPurchaseBody(BaseModel):
     provider: str
-    provider_payment_id: str
+    provider_payment_id: Optional[str] = None
     amount_cents: int
     currency: str = "USD"
+    influencer_code: Optional[str] = None
 
+# @app.post("/api/billing/record-purchase")
+# async def record_purchase(
+#     body: RecordPurchaseBody,
+#     user_id: str = Depends(user_auth.get_current_user_id_from_cookie),
+# ):
+#     """
+#     Call this AFTER payment success.
+#     Uses buyer's stored auth.users.influencer_code to decide commission.
+#     """
+#     buyer_user_id = int(user_id)
+
+#     result = influencer_commission.record_paid_order_and_apply_commission(
+#         buyer_user_id=buyer_user_id,
+#         provider=body.provider,
+#         provider_payment_id=body.provider_payment_id,
+#         amount_cents=body.amount_cents,
+#         currency=body.currency,
+#         commission_rate=0.30,
+#         activation_sales_threshold_cents=0,  # set e.g. 10000 for $100 threshold if you want
+#     )
+
+#     if not result.get("success"):
+#         raise HTTPException(status_code=400, detail=result.get("message", "Failed to record purchase"))
+
+#     return result
 @app.post("/api/billing/record-purchase")
 async def record_purchase(
     body: RecordPurchaseBody,
     user_id: str = Depends(user_auth.get_current_user_id_from_cookie),
 ):
-    """
-    Call this AFTER payment success.
-    Uses buyer's stored auth.users.influencer_code to decide commission.
-    """
     buyer_user_id = int(user_id)
+
+    # ---- OPTION A: FORCE A UNIQUE PAYMENT ID IN MOCK MODE ----
+    if USE_STRIPE_MOCK:
+        # if frontend didn't send one, generate one
+        if not body.provider_payment_id or body.provider_payment_id.strip() == "":
+            body.provider_payment_id = f"mock_pi_{int(time.time())}_{uuid.uuid4().hex[:8]}"
+    else:
+        # in real mode, don't allow blank ids (kills idempotency + tracing)
+        if not body.provider_payment_id or body.provider_payment_id.strip() == "":
+            raise HTTPException(status_code=400, detail="provider_payment_id is required")
+
+    # OPTIONAL: allow overriding influencer code in mock mode
+    # (Only do this if you WANT to test commission without a full auth flow)
+    if USE_STRIPE_MOCK and body.influencer_code:
+        influencer_commission.set_user_influencer_code_if_missing(
+            buyer_user_id=buyer_user_id,
+            influencer_code=body.influencer_code
+        )
 
     result = influencer_commission.record_paid_order_and_apply_commission(
         buyer_user_id=buyer_user_id,
@@ -775,7 +823,7 @@ async def record_purchase(
         amount_cents=body.amount_cents,
         currency=body.currency,
         commission_rate=0.30,
-        activation_sales_threshold_cents=0,  # set e.g. 10000 for $100 threshold if you want
+        activation_sales_threshold_cents=0,
     )
 
     if not result.get("success"):
