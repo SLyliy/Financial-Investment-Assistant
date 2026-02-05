@@ -524,9 +524,12 @@ async def get_news_sentiment(
                 mock_file = Path(__file__).parent.parent / "_lib" / "mock_news_sentiment_stocks.json"
             
             logger.info(f"[MOCK MODE] Loading mock data from: {mock_file}")
-            
-            with open(mock_file, 'r') as f:
-                mock_data = json.load(f)
+            if not mock_file.exists():
+                logger.warning(f"[MOCK MODE] Mock file not found: {mock_file}; returning empty feed")
+                mock_data = {"feed": []}
+            else:
+                with open(mock_file, 'r') as f:
+                    mock_data = json.load(f)
             
             articles = mock_data.get("feed") or mock_data.get("items", [])
             logger.info(f"[MOCK MODE] Mock data loaded: {len(articles)} articles")

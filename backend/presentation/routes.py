@@ -10,16 +10,60 @@ This module contains all the API routes for the crypto analytics platform includ
 All routes are organized by tags for better API documentation.
 """
 
-from fastapi import APIRouter, HTTPException, Depends, Response, Request, Query, Path  # type: ignore
+from fastapi import APIRouter, HTTPException, Depends, Response, Request, Query, Path,Header # type: ignore
 from database.scripts import user_auth, user_preference, data_request  # type: ignore
 from . import models
 from dotenv import load_dotenv  # type: ignore
 import os
 from typing import Optional
 import json
+from jose import jwt
+from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
+import stripe
+import psycopg2
+from psycopg2.extras import RealDictCursor
+from datetime import datetime, timedelta
 
 # Initialize the API router
 router = APIRouter()
+security = HTTPBearer()
+stripe.api_key = os.getenv('STRIPE_SECRET_KEY')
+# 创建从 Bearer Token 获取用户的函数
+async def get_current_user_from_bearer(
+    credentials: HTTPAuthorizationCredentials = Depends(security)
+) -> dict:
+    """
+    从 Bearer Token 获取当前用户
+    """
+    try:
+        token = credentials.credentials
+        
+        payload = jwt.decode(
+            token, 
+            os.getenv("SECRET_KEY"), 
+            algorithms=[os.getenv("ALGORITHM", "HS256")]
+        )
+        
+        user_id = int(payload.get("sub"))
+        username = payload.get("username")
+        email = payload.get("email")
+        
+        return {
+            "user_id": user_id,
+            "username": username,
+            "email": email
+        }
+    except jwt.ExpiredSignatureError:
+        raise HTTPException(status_code=401, detail="Token has expired")
+    except jwt.JWTError as e:
+        raise HTTPException(status_code=401, detail=f"Invalid token: {str(e)}")
+    except Exception as e:
+        raise HTTPException(status_code=401, detail=f"Token verification failed: {str(e)}")
+
+
+
+
+
 
 
 @router.get("/health", tags=["Server Health"])
@@ -768,4 +812,713 @@ async def get_forecast(
             raise HTTPException(status_code=404, detail=result["message"])
     except Exception as e:
         print(f"Error in /forecast endpoint: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+
+
+
+
+# ============================================================================
+# ============================================================================
+# Stripe 支付相关路由（在文件末尾添加）
+# ============================================================================
+
+# 导入支付相关的数据库操作脚本
+from database.scripts import payment_operations  # type: ignore
+
+@router.get("/plans", tags=["Payments"])
+async def get_plans():
+    """
+    获取所有可用的订阅套餐
+    """
+    try:
+        import psycopg2
+        from psycopg2.extras import RealDictCursor
+        
+        # 直接连接数据库
+        conn = psycopg2.connect(os.getenv("DATABASE_URL"))
+        cursor = conn.cursor(cursor_factory=RealDictCursor)
+        
+        cursor.execute("""
+            SELECT 
+                plan_id, plan_key, tier, billing_cycle,
+                price_cents, currency, description,
+                news_analysis_limit, social_analysis_limit,
+                data_access, sentiment_analysis,
+                api_access, priority_support, duration_days,
+                stripe_price_id, stripe_product_id,
+                is_active, created_at, updated_at
+            FROM payments.plans
+            WHERE is_active = TRUE
+            ORDER BY price_cents;
+        """)
+        
+        plans = cursor.fetchall()
+        cursor.close()
+        conn.close()
+        
+        if not plans:
+            return {"success": False, "plans": [], "message": "No plans available"}
+        
+        # RealDictCursor 已经返回字典格式
+        plans_list = []
+        for plan in plans:
+            plans_list.append({
+                "plan_id": plan["plan_id"],
+                "plan_key": plan["plan_key"],
+                "tier": plan["tier"],
+                "billing_cycle": plan["billing_cycle"],
+                "price_cents": plan["price_cents"],
+                "currency": plan["currency"],
+                "description": plan["description"],
+                "news_analysis_limit": plan["news_analysis_limit"],
+                "social_analysis_limit": plan["social_analysis_limit"],
+                "data_access": plan["data_access"],
+                "sentiment_analysis": plan["sentiment_analysis"],
+                "api_access": plan["api_access"],
+                "priority_support": plan["priority_support"],
+                "duration_days": plan["duration_days"],
+                "stripe_price_id": plan["stripe_price_id"],
+                "stripe_product_id": plan["stripe_product_id"],
+                "is_active": plan["is_active"],
+                "created_at": plan["created_at"].isoformat() if plan["created_at"] else None,
+                "updated_at": plan["updated_at"].isoformat() if plan["updated_at"] else None
+            })
+        
+        return {
+            "success": True,
+            "plans": plans_list
+        }
+        
+    except Exception as e:
+        print(f"Error getting plans: {e}")
+        import traceback
+        traceback.print_exc()
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@router.post("/stripe/create-checkout-session", tags=["Payments"])
+async def create_checkout_session(
+    request_data: models.CreateCheckoutSessionRequest,
+    authorization: str = Header(None)
+):
+    """
+    创建 Stripe Checkout Session
+    
+    需要在 Header 中提供 Bearer Token:
+        Authorization: Bearer <your_token>
+    """
+    try:
+        # 1. 验证 Bearer Token
+        if not authorization:
+            raise HTTPException(status_code=401, detail="No access token found")
+        
+        if not authorization.startswith("Bearer "):
+            raise HTTPException(status_code=401, detail="Invalid authorization header format")
+        
+        token = authorization.replace("Bearer ", "").strip()
+        
+        try:
+            from jose import jwt
+            payload = jwt.decode(token, os.getenv("SECRET_KEY"), algorithms=[os.getenv("ALGORITHM", "HS256")])
+            user_id = int(payload.get("sub"))
+            user_email = payload.get("email")
+        except jwt.ExpiredSignatureError:
+            raise HTTPException(status_code=401, detail="Token has expired")
+        except jwt.JWTError as e:
+            raise HTTPException(status_code=401, detail=f"Invalid token: {str(e)}")
+        except Exception as e:
+            raise HTTPException(status_code=401, detail=f"Token verification failed: {str(e)}")
+        
+        # 3. 调用 payment_operations 创建 Checkout Session
+        from database.scripts import payment_operations
+        
+        result = payment_operations.create_stripe_checkout_session(
+            user_id=user_id,
+            plan_key=request_data.plan_key,
+            success_url=request_data.success_url,
+            cancel_url=request_data.cancel_url,
+            customer_email=user_email
+        )
+        
+        if not result.get("success"):
+            raise HTTPException(
+                status_code=400, 
+                detail=result.get("message", "Failed to create checkout session")
+            )
+        
+        return {
+            "success": True,
+            "session_id": result.get("session_id"),
+            "session_url": result.get("session_url")
+        }
+        
+    except HTTPException:
+        raise
+    except Exception as e:
+        print(f"Error in create_checkout_session: {e}")
+        import traceback
+        traceback.print_exc()
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@router.get("/stripe/checkout-session/{session_id}", tags=["Payments"])
+async def get_checkout_session(
+    session_id: str,
+    current_user: dict = Depends(get_current_user_from_bearer)  # ← 改为 Bearer
+):
+    try:
+        result = payment_operations.get_checkout_session_details(session_id)
+        
+        if result["success"]:
+            return result
+        else:
+            raise HTTPException(status_code=404, detail=result["message"])
+    
+    except Exception as e:
+        print(f"Error in /stripe/checkout-session endpoint: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+
+@router.get("/users/{username}/subscription", tags=["Payments"])
+async def get_user_subscription(
+    username: str,
+    current_user: dict = Depends(get_current_user_from_bearer)  # ← 改为 Bearer
+):
+    try:
+        if current_user["username"] != username:
+            raise HTTPException(status_code=403, detail="Forbidden: username mismatch")
+        
+        user_id = current_user["user_id"]
+        result = payment_operations.get_user_active_subscription(user_id)
+        
+        return result
+    
+    except HTTPException:
+        raise
+    except Exception as e:
+        print(f"Error in /users/{username}/subscription endpoint: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
+
+@router.get("/users/{username}/transactions", tags=["Payments"])
+async def get_user_transactions(
+    username: str,
+    limit: int = Query(10, ge=1, le=100),
+    status: Optional[str] = Query(None),
+    current_user: dict = Depends(get_current_user_from_bearer)  # ← 改为 Bearer
+):
+    try:
+        if current_user["username"] != username:
+            raise HTTPException(status_code=403, detail="Forbidden: username mismatch")
+        
+        user_id = current_user["user_id"]
+        result = payment_operations.get_user_transactions(
+            user_id=user_id,
+            limit=limit,
+            status=status
+        )
+        
+        if result["success"]:
+            return result
+        else:
+            raise HTTPException(status_code=404, detail=result["message"])
+    
+    except HTTPException:
+        raise
+    except Exception as e:
+        print(f"Error in /users/{username}/transactions endpoint: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@router.post("/users/{username}/subscription/cancel", tags=["Payments"])
+async def cancel_user_subscription(
+    username: str,
+    cancel_request: models.CancelSubscriptionRequest,
+    current_user: dict = Depends(get_current_user_from_bearer)  # ← 改为 Bearer
+):
+    try:
+        if current_user["username"] != username:
+            raise HTTPException(status_code=403, detail="Forbidden: username mismatch")
+        
+        user_id = current_user["user_id"]
+        result = payment_operations.cancel_user_subscription(
+            user_id=user_id,
+            cancel_at_period_end=cancel_request.cancel_at_period_end
+        )
+        
+        if result["success"]:
+            return result
+        else:
+            raise HTTPException(status_code=400, detail=result["message"])
+    
+    except HTTPException:
+        raise
+    except Exception as e:
+        print(f"Error in cancel subscription endpoint: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@router.post("/stripe/webhook", tags=["Payments"])
+async def stripe_webhook(request: Request):
+    """
+    Stripe Webhook 接收端点
+    
+    **重要**: 此端点必须配置在 Stripe Dashboard 中。
+    
+    **配置步骤**:
+    1. 登录 Stripe Dashboard
+    2. 进入 Developers > Webhooks
+    3. 添加端点 URL: https://your-domain.com/stripe/webhook
+    4. 选择事件类型
+    5. 复制 Webhook 签名密钥到 .env
+    
+    Args:
+        request: FastAPI Request 对象
+    
+    Returns:
+        dict: Webhook 处理结果
+    """
+    try:
+        # 获取原始请求体和签名
+        payload = await request.body()
+        signature = request.headers.get("stripe-signature")
+        
+        if not signature:
+            raise HTTPException(status_code=400, detail="Missing stripe-signature header")
+        
+        # 处理 Webhook 事件
+        result = payment_operations.handle_stripe_webhook(
+            payload=payload,
+            signature=signature
+        )
+        
+        # 总是返回 200，即使处理失败（避免 Stripe 重试）
+        return {"received": True, "event_id": result.get("event_id")}
+    
+    except Exception as e:
+        print(f"Webhook error: {e}")
+        # 返回 200 避免 Stripe 重试
+        return {"received": False, "error": str(e)}
+
+
+@router.get("/users/{username}/check-subscription-limit", tags=["Payments"])
+async def check_subscription_limit(
+    username: str,
+    limit_type: str = Query(..., description="限制类型"),
+    current_user: dict = Depends(get_current_user_from_bearer)  # ← 改为 Bearer
+):
+    try:
+        if current_user["username"] != username:
+            raise HTTPException(status_code=403, detail="Forbidden: username mismatch")
+        
+        user_id = current_user["user_id"]
+        result = payment_operations.check_user_subscription_limit(
+            user_id=user_id,
+            limit_type=limit_type
+        )
+        
+        return result
+    
+    except HTTPException:
+        raise
+    except Exception as e:
+        print(f"Error in check-subscription-limit endpoint: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+
+
+@router.post("/stripe/create-payment-intent", tags=["Payments"])
+async def create_payment_intent(
+    request_data: models.CreatePaymentIntentRequest,
+    authorization: str = Header(None)
+):
+    """
+    创建 Payment Intent（用于前端 Stripe Elements）
+    
+    与 create-checkout-session 的区别：
+    - create-checkout-session: 跳转到 Stripe 托管页面
+    - create-payment-intent: 在你的网站内嵌入支付表单
+    """
+    try:
+        # 1. 验证 Bearer Token
+        if not authorization or not authorization.startswith("Bearer "):
+            raise HTTPException(status_code=401, detail="Invalid authorization")
+        
+        token = authorization.replace("Bearer ", "").strip()
+        
+        try:
+            from jose import jwt
+            payload = jwt.decode(token, os.getenv("SECRET_KEY"), algorithms=[os.getenv("ALGORITHM", "HS256")])
+            user_id = int(payload.get("sub"))
+            username = payload.get("username")
+            user_email = payload.get("email")
+        except Exception as e:
+            raise HTTPException(status_code=401, detail=f"Token verification failed: {str(e)}")
+        
+        # 2. 获取套餐价格
+        conn = psycopg2.connect(os.getenv("DATABASE_URL"))
+        cursor = conn.cursor(cursor_factory=RealDictCursor)
+        
+        cursor.execute("""
+            SELECT plan_key, tier, billing_cycle, price_cents, currency, duration_days
+            FROM payments.plans
+            WHERE plan_key = %s AND is_active = TRUE
+        """, (request_data.plan_key,))
+        
+        plan = cursor.fetchone()
+        
+        if not plan:
+            cursor.close()
+            conn.close()
+            raise HTTPException(status_code=404, detail=f"Plan not found: {request_data.plan_key}")
+        
+        # 3. 创建 Stripe Payment Intent
+        try:
+            payment_intent = stripe.PaymentIntent.create(
+                amount=plan['price_cents'],
+                currency=request_data.currency.lower(),
+                automatic_payment_methods={'enabled': True},
+                metadata={
+                    'user_id': user_id,
+                    'username': username,
+                    'plan_key': request_data.plan_key,
+                    'tier': plan['tier'],
+                    'billing_cycle': plan['billing_cycle']
+                },
+                description=f"{plan['tier']} - {plan['billing_cycle']} subscription"
+            )
+            
+            print(f"✅ Payment Intent created: {payment_intent.id} for user {username}")
+            
+            # 4. 记录到数据库
+            cursor.execute("""
+                INSERT INTO payments.stripe_transactions 
+                (user_id, plan_key, amount_cents, currency, 
+                 stripe_payment_intent_id, status, payment_method_type)
+                VALUES (%s, %s, %s, %s, %s, %s, %s)
+                RETURNING id
+            """, (
+                user_id,
+                request_data.plan_key,
+                plan['price_cents'],
+                request_data.currency.lower(),
+                payment_intent.id,
+                'created',
+                None
+            ))
+            
+            conn.commit()
+            cursor.close()
+            conn.close()
+            
+            return {
+                'success': True,
+                'client_secret': payment_intent.client_secret,
+                'payment_intent_id': payment_intent.id,
+                'amount': plan['price_cents'],
+                'currency': request_data.currency,
+                'plan_key': request_data.plan_key
+            }
+            
+        except stripe.error.StripeError as e:
+            cursor.close()
+            conn.close()
+            print(f"❌ Stripe Error: {str(e)}")
+            raise HTTPException(status_code=400, detail=f"Stripe error: {str(e)}")
+        
+    except HTTPException:
+        raise
+    except Exception as e:
+        print(f"❌ Error in create_payment_intent: {e}")
+        import traceback
+        traceback.print_exc()
+        raise HTTPException(status_code=500, detail=str(e))
+        
+
+
+
+
+@router.post("/stripe/confirm-payment", tags=["Payments"])
+async def confirm_payment(
+    request_data: models.ConfirmPaymentRequest,
+    authorization: str = Header(None)
+):
+    """
+    确认支付成功并激活订阅
+    
+    ✅ 自动检测支付方式：card / apple_pay / google_pay
+    """
+    try:
+        # 1. 验证 Token
+        if not authorization or not authorization.startswith("Bearer "):
+            raise HTTPException(status_code=401, detail="Invalid authorization")
+        
+        token = authorization.replace("Bearer ", "").strip()
+        
+        try:
+            from jose import jwt
+            payload = jwt.decode(token, os.getenv("SECRET_KEY"), algorithms=[os.getenv("ALGORITHM", "HS256")])
+            user_id = int(payload.get("sub"))
+            username = payload.get("username")
+        except Exception as e:
+            raise HTTPException(status_code=401, detail=f"Token verification failed: {str(e)}")
+        
+        # 2. 检索 Payment Intent（展开 payment_method）
+        try:
+            payment_intent = stripe.PaymentIntent.retrieve(
+                request_data.payment_intent_id,
+                expand=['payment_method']  # ← 添加展开
+            )
+        except stripe.error.StripeError as e:
+            raise HTTPException(status_code=400, detail=f"Invalid Payment Intent: {str(e)}")
+        
+        if payment_intent.status != 'succeeded':
+            raise HTTPException(
+                status_code=400, 
+                detail=f"Payment not completed. Status: {payment_intent.status}"
+            )
+        
+        # 3. 检测支付方式 ✅ 新增逻辑
+        payment_method_type = 'card'  # 默认值
+        card_brand = None
+        card_last4 = None
+        
+        if payment_intent.payment_method:
+            pm = payment_intent.payment_method
+            payment_method_type = pm.type  # 'card' / 'apple_pay' / 'google_pay' / 'link'
+            
+            # 如果是卡支付，提取卡信息
+            if pm.type == 'card' and hasattr(pm, 'card'):
+                card_brand = pm.card.brand  # 'visa', 'mastercard', 'amex'
+                card_last4 = pm.card.last4
+            
+            # Apple Pay 和 Google Pay 本质上是 tokenized card
+            # Stripe 会自动标记为 'card' 类型，但可以通过 wallet 字段判断
+            if pm.type == 'card' and hasattr(pm.card, 'wallet'):
+                wallet_type = pm.card.wallet.type if pm.card.wallet else None
+                if wallet_type == 'apple_pay':
+                    payment_method_type = 'apple_pay'
+                elif wallet_type == 'google_pay':
+                    payment_method_type = 'google_pay'
+                
+                # Apple Pay / Google Pay 不暴露真实卡号
+                # 但 Stripe 会提供虚拟卡号
+                if pm.card.wallet and hasattr(pm.card.wallet, 'dynamic_last4'):
+                    card_last4 = pm.card.wallet.dynamic_last4
+        
+        print(f"✅ Detected payment method: {payment_method_type}")
+        if card_brand:
+            print(f"   Card: {card_brand} ending in {card_last4}")
+        
+        # 4. 从 metadata 获取套餐信息
+        plan_key = payment_intent.metadata.get('plan_key')
+        if not plan_key:
+            raise HTTPException(status_code=400, detail="Missing plan_key in payment metadata")
+        
+        # 5. 更新交易状态（✅ 保存支付方式）
+        conn = psycopg2.connect(os.getenv("DATABASE_URL"))
+        cursor = conn.cursor(cursor_factory=RealDictCursor)
+        
+        # 更新交易记录
+        cursor.execute("""
+            UPDATE payments.stripe_transactions
+            SET status = 'succeeded',
+                stripe_charge_id = %s,
+                payment_method_type = %s,
+                card_brand = %s,
+                card_last4 = %s,
+                paid_at = CURRENT_TIMESTAMP,
+                updated_at = CURRENT_TIMESTAMP
+            WHERE stripe_payment_intent_id = %s
+            RETURNING id, plan_key, amount_cents, currency
+        """, (
+            payment_intent.latest_charge,
+            payment_method_type,  # ← 保存支付方式
+            card_brand,           # ← 保存卡品牌（Apple Pay/Google Pay 为 NULL）
+            card_last4,           # ← 保存后四位（虚拟卡号）
+            request_data.payment_intent_id
+        ))
+        
+        transaction = cursor.fetchone()
+        
+        if not transaction:
+            cursor.close()
+            conn.close()
+            raise HTTPException(status_code=404, detail="Transaction not found")
+        
+        # 6. 获取套餐信息
+        cursor.execute("""
+            SELECT tier, billing_cycle, duration_days
+            FROM payments.plans
+            WHERE plan_key = %s
+        """, (transaction['plan_key'],))
+        
+        plan = cursor.fetchone()
+        
+        # 7. 创建/更新订阅
+        start_date = datetime.now()
+        end_date = start_date + timedelta(days=plan['duration_days'])
+        
+        cursor.execute("""
+            INSERT INTO payments.subscriptions 
+            (user_id, plan_key, status, start_at, end_at, 
+             provider, provider_ref, auto_renew)
+            VALUES (%s, %s, 'active', %s, %s, 'stripe', %s, FALSE)
+            ON CONFLICT (user_id) WHERE status = 'active'
+            DO UPDATE SET
+                plan_key = EXCLUDED.plan_key,
+                start_at = EXCLUDED.start_at,
+                end_at = EXCLUDED.end_at,
+                provider_ref = EXCLUDED.provider_ref,
+                updated_at = CURRENT_TIMESTAMP
+            RETURNING subscription_id
+        """, (
+            user_id,
+            transaction['plan_key'],
+            start_date,
+            end_date,
+            request_data.payment_intent_id
+        ))
+        
+        subscription = cursor.fetchone()
+        
+        conn.commit()
+        cursor.close()
+        conn.close()
+        
+        print(f"✅ Payment confirmed for user {username}: {request_data.payment_intent_id}")
+        print(f"   Payment method: {payment_method_type}")
+        
+        return {
+            'success': True,
+            'message': 'Payment confirmed and subscription activated',
+            'payment_intent_id': payment_intent.id,
+            'subscription_id': subscription['subscription_id'],
+            'payment_method': {
+                'type': payment_method_type,  # ← 返回支付方式
+                'card_brand': card_brand,
+                'card_last4': card_last4
+            },
+            'plan': {
+                'tier': plan['tier'],
+                'billing_cycle': plan['billing_cycle'],
+                'end_date': end_date.isoformat()
+            },
+            'transaction': {
+                'id': transaction['id'],
+                'amount': transaction['amount_cents'],
+                'currency': transaction['currency']
+            }
+        }
+        
+    except HTTPException:
+        raise
+    except Exception as e:
+        print(f"❌ Error in confirm_payment: {e}")
+        import traceback
+        traceback.print_exc()
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+##==========================================================================
+##添加新的 API 端点查询 Apple Pay 和 Google Pay 使用情况：
+##//
+
+@router.get("/admin/payment-methods-stats", tags=["Payments"])
+async def get_payment_methods_stats(
+    current_user: dict = Depends(get_current_user_from_bearer)
+):
+    """
+    查询各支付方式的使用统计
+    
+    返回：
+    - 各支付方式的交易数量
+    - 各支付方式的总收入
+    - 成功率
+    """
+    try:
+        conn = psycopg2.connect(os.getenv("DATABASE_URL"))
+        cursor = conn.cursor(cursor_factory=RealDictCursor)
+        
+        cursor.execute("""
+            SELECT 
+                COALESCE(payment_method_type, 'unknown') AS payment_method,
+                COUNT(*) AS transaction_count,
+                SUM(amount_cents) / 100.0 AS total_revenue_usd,
+                COUNT(CASE WHEN status = 'succeeded' THEN 1 END) AS successful_count,
+                COUNT(CASE WHEN status = 'failed' THEN 1 END) AS failed_count,
+                ROUND(
+                    100.0 * COUNT(CASE WHEN status = 'succeeded' THEN 1 END) / COUNT(*),
+                    2
+                ) AS success_rate
+            FROM payments.stripe_transactions
+            GROUP BY payment_method_type
+            ORDER BY total_revenue_usd DESC
+        """)
+        
+        stats = cursor.fetchall()
+        cursor.close()
+        conn.close()
+        
+        return {
+            'success': True,
+            'stats': stats
+        }
+        
+    except Exception as e:
+        print(f"Error getting payment methods stats: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
+
+@router.post("/paypal/create-order", tags=["Payments"])
+async def create_paypal_order(
+    request: Request,
+    current_user: dict = Depends(get_current_user_from_bearer)
+):
+    """创建 PayPal 订单"""
+    try:
+        body = await request.json()
+        plan_key = body.get("plan_key")
+        
+        if not plan_key:
+            raise HTTPException(status_code=400, detail="plan_key is required")
+            
+        result = payment_operations.create_paypal_order(
+            user_id=current_user["user_id"],
+            plan_key=plan_key
+        )
+        
+        if not result["success"]:
+            raise HTTPException(status_code=400, detail=result["message"])
+            
+        return result
+        
+    except Exception as e:
+        print(f"Error creating PayPal order: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
+
+@router.post("/paypal/capture-order", tags=["Payments"])
+async def capture_paypal_order(
+    request: Request,
+    current_user: dict = Depends(get_current_user_from_bearer)
+):
+    """捕获 PayPal 订单"""
+    try:
+        body = await request.json()
+        order_id = body.get("order_id")
+        
+        if not order_id:
+            raise HTTPException(status_code=400, detail="order_id is required")
+            
+        result = payment_operations.capture_paypal_order(order_id)
+        
+        if not result["success"]:
+            raise HTTPException(status_code=400, detail=result["message"])
+            
+        return result
+        
+    except Exception as e:
+        print(f"Error capturing PayPal order: {e}")
         raise HTTPException(status_code=500, detail=str(e))

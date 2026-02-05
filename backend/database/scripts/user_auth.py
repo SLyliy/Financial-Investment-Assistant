@@ -61,6 +61,18 @@ def _is_valid_influencer_code(conn, code: str) -> bool:
         return False
     allowed = {c.strip().lower() for c in codes_env.split(",") if c.strip()}
     return code_norm.lower() in allowed
+def get_access_token_from_request(request: Request) -> str:
+    auth_header = request.headers.get("authorization") or request.headers.get("Authorization")
+    if auth_header:
+        parts = auth_header.split(" ", 1)
+        if len(parts) == 2 and parts[0].lower() == "bearer" and parts[1].strip():
+            return parts[1].strip()
+
+    token = request.cookies.get("access_token")
+    if token:
+        return token
+
+    raise HTTPException(status_code=401, detail="No access token found")
 
 
 # Function to create JWT access token for user
@@ -448,9 +460,7 @@ def get_user_details(access_token):
 # It verifies the token and fetches user details from the database.
 def get_current_user_from_cookie(request: Request) -> dict:
 
-    token = request.cookies.get("access_token")
-    if not token:
-        raise HTTPException(status_code=401, detail="No access token found")
+    token = get_access_token_from_request(request)
 
     # Get user details using the token
     user_details_result = get_user_details(token)
@@ -469,8 +479,5 @@ def get_current_user_id_from_cookie(request: Request) -> str:
     from the access token stored in the request cookies.
     It verifies the token and extracts the user ID from the payload.
     """
-    token = request.cookies.get("access_token")
-    if not token:
-        raise HTTPException(status_code=401, detail="No access token found")
-
+    token = get_access_token_from_request(request)
     return get_user_id_from_token(token)

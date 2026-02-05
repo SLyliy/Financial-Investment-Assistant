@@ -245,6 +245,200 @@ def ensure_influencer_support(conn):
         """)
     conn.commit()
 
+def run_stripe_tables(conn):
+    """
+    Create Stripe payment tables if they don't exist
+    This runs independently of the main schema initialization
+    """
+    print("\n" + "="*60)
+    print("Initializing Stripe payment tables...")
+    print("="*60)
+    
+    base_dir = Path(__file__).resolve().parent
+    schema_dir = (base_dir / "../schema").resolve()
+    
+    # Check if Stripe tables already exist
+    with conn.cursor() as cur:
+        try:
+            cur.execute("""
+                SELECT EXISTS (
+                    SELECT FROM information_schema.tables 
+                    WHERE table_schema = 'payments' 
+                    AND table_name = 'plans'
+                );
+            """)
+            stripe_tables_exist = cur.fetchone()[0]
+            
+            if stripe_tables_exist:
+                print("✓ Stripe tables already exist, skipping creation")
+                return
+                
+        except Exception as e:
+            print(f"Error checking Stripe tables: {e}")
+            conn.rollback()
+    
+    # Create Stripe tables
+    stripe_sql_path = schema_dir / "stripe_tables.sql"
+    
+    if not stripe_sql_path.exists():
+        print(f"⚠️  WARNING: {stripe_sql_path} not found")
+        print("Creating Stripe tables inline...")
+        
+        # Inline SQL for Stripe tables
+        stripe_sql = """
+        -- Ensure payments schema exists
+        CREATE SCHEMA IF NOT EXISTS payments;
+        
+        -- Stripe Plans Table
+        CREATE TABLE IF NOT EXISTS payments.plans (
+            plan_id BIGSERIAL PRIMARY KEY,
+            plan_key TEXT UNIQUE NOT NULL,
+            tier TEXT NOT NULL CHECK (tier IN ('free', 'basic', 'premium', 'enterprise')),
+            billing_cycle TEXT NOT NULL CHECK (billing_cycle IN ('none', 'monthly', 'yearly')),
+            price_cents INTEGER NOT NULL CHECK (price_cents >= 0),
+            currency TEXT NOT NULL DEFAULT 'USD',
+            description TEXT,
+            news_analysis_limit INTEGER DEFAULT -1,
+            social_analysis_limit INTEGER DEFAULT -1,
+            data_access TEXT CHECK (data_access IN ('basic', 'limited', 'full')),
+            sentiment_analysis TEXT CHECK (sentiment_analysis IN ('none', 'limited', 'full')),
+            api_access BOOLEAN DEFAULT FALSE,
+            priority_support BOOLEAN DEFAULT FALSE,
+            duration_days INTEGER,
+            stripe_price_id TEXT,
+            stripe_product_id TEXT,
+            is_active BOOLEAN DEFAULT TRUE,
+            created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+            updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+        );
+        
+        -- Stripe Subscriptions Table
+        CREATE TABLE IF NOT EXISTS payments.subscriptions (
+            subscription_id BIGSERIAL PRIMARY KEY,
+            user_id BIGINT NOT NULL,
+            plan_key TEXT NOT NULL,
+            status TEXT NOT NULL CHECK (status IN ('active', 'expired', 'cancelled', 'pending', 'past_due')),
+            start_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+            end_at TIMESTAMPTZ,
+            auto_renew BOOLEAN NOT NULL DEFAULT FALSE,
+            stripe_subscription_id TEXT UNIQUE,
+            stripe_customer_id TEXT,
+            provider TEXT CHECK(provider IN ('mock', 'stripe', 'paypal')),
+            provider_ref TEXT,
+            created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+            updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+            CONSTRAINT fk_sub_user FOREIGN KEY (user_id) REFERENCES auth.users(user_id) ON DELETE CASCADE,
+            CONSTRAINT fk_sub_plan FOREIGN KEY (plan_key) REFERENCES payments.plans(plan_key),
+            CONSTRAINT chk_end_after_start CHECK (end_at IS NULL OR end_at > start_at)
+        );
+        
+        -- Stripe Transactions Table
+        CREATE TABLE IF NOT EXISTS payments.stripe_transactions (
+            transaction_id BIGSERIAL PRIMARY KEY,
+            user_id BIGINT NOT NULL,
+            subscription_id BIGINT,
+            plan_key TEXT,
+            stripe_payment_intent_id TEXT UNIQUE,
+            stripe_charge_id TEXT,
+            amount_cents INTEGER NOT NULL,
+            currency TEXT DEFAULT 'USD',
+            status TEXT NOT NULL CHECK (status IN ('succeeded', 'pending', 'failed', 'refunded', 'created')),
+            payment_method_type TEXT,
+            card_brand TEXT,
+            card_last4 TEXT,
+            receipt_url TEXT,
+            description TEXT,
+            metadata JSONB,
+            paid_at TIMESTAMPTZ,
+            created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+            CONSTRAINT fk_txn_user FOREIGN KEY (user_id) REFERENCES auth.users(user_id) ON DELETE CASCADE,
+            CONSTRAINT fk_txn_subscription FOREIGN KEY (subscription_id) REFERENCES payments.subscriptions(subscription_id)
+        );
+        
+        -- Stripe Webhook Events Table
+        CREATE TABLE IF NOT EXISTS payments.stripe_webhook_events (
+            event_id BIGSERIAL PRIMARY KEY,
+            stripe_event_id TEXT UNIQUE NOT NULL,
+            event_type TEXT NOT NULL,
+            event_data JSONB NOT NULL,
+            processed BOOLEAN DEFAULT FALSE,
+            processed_at TIMESTAMPTZ,
+            error_message TEXT,
+            received_at TIMESTAMPTZ NOT NULL DEFAULT now()
+        );
+        
+        -- Indexes
+        CREATE INDEX IF NOT EXISTS idx_subscriptions_user_id ON payments.subscriptions(user_id);
+        CREATE INDEX IF NOT EXISTS idx_subscriptions_stripe_id ON payments.subscriptions(stripe_subscription_id);
+        CREATE INDEX IF NOT EXISTS idx_subscriptions_status ON payments.subscriptions(status);
+        CREATE INDEX IF NOT EXISTS idx_stripe_txn_user_id ON payments.stripe_transactions(user_id);
+        CREATE INDEX IF NOT EXISTS idx_stripe_txn_payment_intent ON payments.stripe_transactions(stripe_payment_intent_id);
+        CREATE INDEX IF NOT EXISTS idx_webhook_events_type ON payments.stripe_webhook_events(event_type);
+        
+        -- Insert default plans
+        INSERT INTO payments.plans (
+            plan_key, tier, billing_cycle, price_cents, currency, 
+            description, news_analysis_limit, social_analysis_limit, 
+            data_access, sentiment_analysis, api_access, priority_support, duration_days
+        ) VALUES
+        ('free', 'free', 'none', 0, 'USD', 
+         'Free tier with basic features', 10, 5, 'basic', 'none', FALSE, FALSE, NULL),
+        ('basic_monthly', 'basic', 'monthly', 999, 'USD', 
+         'Basic Monthly - $9.99/month', 100, 50, 'limited', 'limited', FALSE, FALSE, 30),
+        ('basic_yearly', 'basic', 'yearly', 9999, 'USD', 
+         'Basic Yearly - $99.99/year (Save 17%)', 100, 50, 'limited', 'limited', FALSE, FALSE, 365),
+        ('premium_monthly', 'premium', 'monthly', 1999, 'USD', 
+         'Premium Monthly - $19.99/month', -1, -1, 'full', 'full', TRUE, TRUE, 30),
+        ('premium_yearly', 'premium', 'yearly', 19999, 'USD', 
+         'Premium Yearly - $199.99/year (Save 17%)', -1, -1, 'full', 'full', TRUE, TRUE, 365),
+        ('enterprise', 'enterprise', 'monthly', 49999, 'USD', 
+         'Enterprise - $499.99/month', -1, -1, 'full', 'full', TRUE, TRUE, 30)
+        ON CONFLICT (plan_key) DO NOTHING;
+        """
+        
+        with conn.cursor() as cur:
+            try:
+                cur.execute(stripe_sql)
+                conn.commit()
+                print("✓ Stripe tables created successfully")
+            except Exception as e:
+                conn.rollback()
+                print(f"❌ Error creating Stripe tables: {e}")
+                raise
+    else:
+        # Execute stripe_tables.sql from file
+        with conn.cursor() as cur:
+            try:
+                _run_sql(cur, _read_file(stripe_sql_path), stripe_sql_path.name)
+                conn.commit()
+                print("✓ Stripe tables created from file")
+            except Exception as e:
+                conn.rollback()
+                print(f"❌ Error executing {stripe_sql_path.name}: {e}")
+                raise
+    
+    # Verify tables created
+    with conn.cursor() as cur:
+        cur.execute("""
+            SELECT COUNT(*) FROM information_schema.tables 
+            WHERE table_schema = 'payments' 
+            AND table_name IN ('plans', 'subscriptions', 'stripe_transactions', 'stripe_webhook_events');
+        """)
+        table_count = cur.fetchone()[0]
+        print(f"✓ Verified: {table_count}/4 Stripe tables created")
+        
+        # Show plans
+        cur.execute("SELECT COUNT(*) FROM payments.plans;")
+        plan_count = cur.fetchone()[0]
+        print(f"✓ Verified: {plan_count} plans inserted")
+    
+    print("="*60)
+    print("Stripe payment tables initialization completed")
+    print("="*60 + "\n")
+
+
+
+
 # Main function to connect to the database and run the scripts
 if __name__ == "__main__":
     conn = connect_db()

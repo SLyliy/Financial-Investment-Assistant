@@ -1,0 +1,649 @@
+"""
+支付相关的数据库操作脚本
+类似 user_auth.py 和 data_ingestion.py 的设计模式
+"""
+
+import os
+import psycopg2
+from psycopg2.extras import RealDictCursor, Json
+from dotenv import load_dotenv
+from datetime import datetime, timedelta
+from typing import Dict, Optional
+import stripe
+from application.services.paypal_service import PaypalService
+
+load_dotenv()
+
+# 初始化 Stripe
+stripe.api_key = os.getenv("STRIPE_SECRET_KEY")
+STRIPE_WEBHOOK_SECRET = os.getenv("STRIPE_WEBHOOK_SECRET")
+
+
+def _get_conn():
+    """获取数据库连接"""
+    return psycopg2.connect(os.getenv("DATABASE_URL"))
+
+
+# ============================================================================
+# 套餐查询
+# ============================================================================
+
+def get_available_plans() -> Dict:
+    """
+    获取所有可用套餐
+    
+    Returns:
+        dict: 包含套餐列表的响应
+    """
+    conn = None
+    cursor = None
+    try:
+        conn = _get_conn()
+        cursor = conn.cursor(cursor_factory=RealDictCursor)
+        
+        cursor.execute("""
+            SELECT 
+                plan_key,
+                tier,
+                billing_cycle,
+                price_cents,
+                currency,
+                description,
+                news_analysis_limit,
+                social_analysis_limit,
+                data_access,
+                sentiment_analysis,
+                api_access,
+                priority_support
+            FROM payments.plans
+            WHERE is_active = TRUE
+            ORDER BY 
+                CASE tier
+                    WHEN 'free' THEN 1
+                    WHEN 'basic' THEN 2
+                    WHEN 'premium' THEN 3
+                    WHEN 'enterprise' THEN 4
+                END,
+                price_cents
+        """)
+        
+        plans = cursor.fetchall()
+        
+        # 格式化响应
+        formatted_plans = []
+        for plan in plans:
+            formatted_plans.append({
+                'plan_key': plan['plan_key'],
+                'tier': plan['tier'],
+                'billing_cycle': plan['billing_cycle'],
+                'price_cents': plan['price_cents'],
+                'currency': plan['currency'],
+                'description': plan['description'],
+                'features': {
+                    'news_analysis_limit': plan['news_analysis_limit'],
+                    'social_analysis_limit': plan['social_analysis_limit'],
+                    'data_access': plan['data_access'],
+                    'sentiment_analysis': plan['sentiment_analysis'],
+                    'api_access': plan['api_access'],
+                    'priority_support': plan['priority_support']
+                }
+            })
+        
+        return {
+            'success': True,
+            'count': len(formatted_plans),
+            'plans': formatted_plans
+        }
+        
+    except Exception as e:
+        print(f"Error getting plans: {e}")
+        return {'success': False, 'message': str(e)}
+    finally:
+        if cursor:
+            cursor.close()
+        if conn:
+            conn.close()
+
+
+# ============================================================================
+# Stripe Checkout
+# ============================================================================
+
+def create_stripe_checkout_session(
+    user_id: int,
+    plan_key: str,
+    success_url: str,
+    cancel_url: str,
+    customer_email: Optional[str] = None
+) -> Dict:
+    """
+    创建 Stripe Checkout 会话
+    
+    Args:
+        user_id: 用户 ID
+        plan_key: 套餐标识
+        success_url: 支付成功 URL
+        cancel_url: 支付取消 URL
+        customer_email: 客户邮箱
+    
+    Returns:
+        dict: 包含 checkout_url 的响应
+    """
+    conn = None
+    cursor = None
+    try:
+        conn = _get_conn()
+        cursor = conn.cursor(cursor_factory=RealDictCursor)
+        
+        # 1. 查询套餐信息
+        cursor.execute("""
+            SELECT plan_key, tier, price_cents, currency, billing_cycle
+            FROM payments.plans
+            WHERE plan_key = %s AND is_active = TRUE
+        """, (plan_key,))
+        
+        plan = cursor.fetchone()
+        if not plan:
+            return {'success': False, 'message': f'Plan {plan_key} not found or inactive'}
+        
+        # 2. 获取 Stripe Price ID (需要在环境变量中配置)
+        stripe_price_id = os.getenv(f"STRIPE_PRICE_{plan_key.upper()}")
+        if not stripe_price_id:
+            return {'success': False, 'message': f'Stripe Price ID not configured for {plan_key}'}
+        
+        # 3. 创建 Stripe Checkout Session
+        session = stripe.checkout.Session.create(
+            payment_method_types=['card'],
+            line_items=[{
+                'price': stripe_price_id,
+                'quantity': 1
+            }],
+            mode='subscription' if plan['billing_cycle'] != 'none' else 'payment',
+            success_url=success_url + '?session_id={CHECKOUT_SESSION_ID}',
+            cancel_url=cancel_url,
+            client_reference_id=str(user_id),
+            customer_email=customer_email,
+            metadata={
+                'user_id': str(user_id),
+                'plan_key': plan_key
+            },
+            allow_promotion_codes=True,
+            billing_address_collection='auto'
+        )
+        
+        return {
+            'success': True,
+            'session_id': session.id,
+            'session_url': session.url,
+            'expires_at': session.expires_at
+        }
+        
+    except stripe.error.StripeError as e:
+        print(f"Stripe error: {e}")
+        return {'success': False, 'message': str(e)}
+    except Exception as e:
+        print(f"Error creating checkout session: {e}")
+        return {'success': False, 'message': str(e)}
+    finally:
+        if cursor:
+            cursor.close()
+        if conn:
+            conn.close()
+
+
+def create_paypal_order(
+    user_id: int,
+    plan_key: str
+) -> Dict:
+    """
+    创建 PayPal 订单
+    """
+    conn = None
+    cursor = None
+    try:
+        conn = _get_conn()
+        cursor = conn.cursor(cursor_factory=RealDictCursor)
+        
+        # 1. 查询套餐信息
+        cursor.execute("""
+            SELECT plan_key, price_cents, currency
+            FROM payments.plans
+            WHERE plan_key = %s AND is_active = TRUE
+        """, (plan_key,))
+        
+        plan = cursor.fetchone()
+        if not plan:
+            return {'success': False, 'message': f'Plan {plan_key} not found'}
+            
+        # 2. 调用 PayPal Service 创建订单
+        service = PaypalService()
+        amount = f"{plan['price_cents'] / 100:.2f}"
+        currency = plan['currency'].upper()
+        
+        order = service.create_order(amount, currency)
+        
+        # 获取 approve 链接
+        approval_url = next((link['href'] for link in order['links'] if link['rel'] == 'approve'), None)
+        
+        return {
+            'success': True,
+            'order_id': order['id'],
+            'approval_url': approval_url
+        }
+        
+    except Exception as e:
+        print(f"Error creating paypal order: {e}")
+        return {'success': False, 'message': str(e)}
+    finally:
+        if cursor: cursor.close()
+        if conn: conn.close()
+
+
+def capture_paypal_order(order_id: str) -> Dict:
+    """
+    捕获 PayPal 订单
+    """
+    try:
+        service = PaypalService()
+        capture = service.capture_order(order_id)
+        
+        if capture['status'] == 'COMPLETED':
+            return {
+                'success': True, 
+                'capture_id': capture['id'], 
+                'status': capture['status'],
+                'payer': capture.get('payer', {})
+            }
+        else:
+            return {'success': False, 'message': 'Payment not completed', 'details': capture}
+            
+    except Exception as e:
+        print(f"Error capturing paypal order: {e}")
+        return {'success': False, 'message': str(e)}
+
+
+def get_checkout_session_details(session_id: str) -> Dict:
+    """
+    获取 Checkout Session 详情
+    
+    Args:
+        session_id: Stripe Session ID
+    
+    Returns:
+        dict: Session 详情
+    """
+    try:
+        session = stripe.checkout.Session.retrieve(
+            session_id,
+            expand=['payment_intent', 'subscription']
+        )
+        
+        return {
+            'success': True,
+            'session_id': session.id,
+            'payment_status': session.payment_status,
+            'customer_email': session.customer_details.email if session.customer_details else None,
+            'amount_total': session.amount_total,
+            'currency': session.currency
+        }
+        
+    except stripe.error.StripeError as e:
+        print(f"Error retrieving session: {e}")
+        return {'success': False, 'message': str(e)}
+
+
+# ============================================================================
+# 用户订阅查询
+# ============================================================================
+
+def get_user_active_subscription(user_id: int) -> Dict:
+    """
+    获取用户当前有效订阅
+    
+    Args:
+        user_id: 用户 ID
+    
+    Returns:
+        dict: 订阅详情
+    """
+    conn = None
+    cursor = None
+    try:
+        conn = _get_conn()
+        cursor = conn.cursor(cursor_factory=RealDictCursor)
+        
+        cursor.execute("""
+            SELECT 
+                s.subscription_id,
+                s.plan_key,
+                s.status,
+                s.start_at,
+                s.end_at,
+                s.auto_renew,
+                p.tier,
+                p.billing_cycle,
+                p.news_analysis_limit,
+                p.social_analysis_limit,
+                p.data_access,
+                p.sentiment_analysis,
+                p.api_access,
+                p.priority_support
+            FROM payments.subscriptions s
+            JOIN payments.plans p ON s.plan_key = p.plan_key
+            WHERE s.user_id = %s
+            AND s.status = 'active'
+            AND (s.end_at IS NULL OR s.end_at > NOW())
+            ORDER BY s.start_at DESC
+            LIMIT 1
+        """, (user_id,))
+        
+        subscription = cursor.fetchone()
+        
+        if not subscription:
+            return {
+                'success': True,
+                'has_subscription': False,
+                'plan_tier': 'free',
+                'message': 'No active subscription'
+            }
+        
+        # 计算剩余天数
+        days_remaining = None
+        if subscription['end_at']:
+            days_remaining = (subscription['end_at'] - datetime.now()).days
+        
+        return {
+            'success': True,
+            'has_subscription': True,
+            'subscription_id': subscription['subscription_id'],
+            'plan_key': subscription['plan_key'],
+            'plan_tier': subscription['tier'],
+            'billing_cycle': subscription['billing_cycle'],
+            'status': subscription['status'],
+            'start_at': subscription['start_at'].isoformat(),
+            'end_at': subscription['end_at'].isoformat() if subscription['end_at'] else None,
+            'days_remaining': days_remaining,
+            'auto_renew': subscription['auto_renew'],
+            'features': {
+                'news_analysis_limit': subscription['news_analysis_limit'],
+                'social_analysis_limit': subscription['social_analysis_limit'],
+                'data_access': subscription['data_access'],
+                'sentiment_analysis': subscription['sentiment_analysis'],
+                'api_access': subscription['api_access'],
+                'priority_support': subscription['priority_support']
+            }
+        }
+        
+    except Exception as e:
+        print(f"Error getting user subscription: {e}")
+        return {'success': False, 'message': str(e)}
+    finally:
+        if cursor:
+            cursor.close()
+        if conn:
+            conn.close()
+
+
+# ============================================================================
+# 交易记录查询
+# ============================================================================
+
+def get_user_transactions(
+    user_id: int,
+    limit: int = 10,
+    status: Optional[str] = None
+) -> Dict:
+    """
+    获取用户交易记录
+    
+    Args:
+        user_id: 用户 ID
+        limit: 返回记录数
+        status: 交易状态过滤
+    
+    Returns:
+        dict: 交易记录列表
+    """
+    conn = None
+    cursor = None
+    try:
+        conn = _get_conn()
+        cursor = conn.cursor(cursor_factory=RealDictCursor)
+        
+        # ✅ 使用新表 payments.stripe_transactions
+        query = """
+            SELECT 
+                id,
+                user_id,
+                plan_key,
+                amount_cents,
+                currency,
+                status,
+                payment_method_type,
+                card_brand,
+                card_last4,
+                receipt_url,
+                stripe_payment_intent_id,
+                stripe_charge_id,
+                paid_at,
+                created_at
+            FROM payments.stripe_transactions
+            WHERE user_id = %s
+        """
+        params = [user_id]
+        
+        if status:
+            query += " AND status = %s"
+            params.append(status)
+        
+        query += " ORDER BY created_at DESC LIMIT %s"
+        params.append(limit)
+        
+        cursor.execute(query, tuple(params))
+        transactions = cursor.fetchall()
+        
+        # 格式化响应
+        formatted_transactions = []
+        for tx in transactions:
+            formatted_transactions.append({
+                'transaction_id': tx['id'],  # ✅ 新表主键是 id
+                'user_id': tx['user_id'],
+                'plan_key': tx['plan_key'],
+                'amount_cents': tx['amount_cents'],
+                'currency': tx['currency'],
+                'status': tx['status'],
+                'payment_method': tx.get('payment_method_type'),
+                'card_brand': tx.get('card_brand'),
+                'card_last4': tx.get('card_last4'),
+                'receipt_url': tx.get('receipt_url'),
+                'stripe_payment_intent_id': tx.get('stripe_payment_intent_id'),
+                'paid_at': tx['paid_at'].isoformat() if tx['paid_at'] else None,
+                'created_at': tx['created_at'].isoformat()
+            })
+        
+        return {
+            'success': True,
+            'count': len(formatted_transactions),
+            'transactions': formatted_transactions
+        }
+        
+    except Exception as e:
+        print(f"Error getting transactions: {e}")
+        import traceback
+        traceback.print_exc()
+        return {'success': False, 'message': str(e)}
+    finally:
+        if cursor:
+            cursor.close()
+        if conn:
+            conn.close()
+
+# ============================================================================
+# 订阅限制检查
+# ============================================================================
+
+def check_user_subscription_limit(user_id: int, limit_type: str) -> Dict:
+    """
+    检查用户订阅功能限制
+    
+    Args:
+        user_id: 用户 ID
+        limit_type: 限制类型 (news_analysis 或 social_analysis)
+    
+    Returns:
+        dict: 限制检查结果
+    """
+    subscription = get_user_active_subscription(user_id)
+    
+    if not subscription.get('has_subscription'):
+        return {
+            'success': True,
+            'has_limit': False,
+            'remaining': 0,
+            'limit': 0,
+            'message': 'No active subscription'
+        }
+    
+    features = subscription.get('features', {})
+    
+    if limit_type == 'news_analysis':
+        limit = features.get('news_analysis_limit', 0)
+    elif limit_type == 'social_analysis':
+        limit = features.get('social_analysis_limit', 0)
+    else:
+        return {'success': False, 'message': 'Invalid limit_type'}
+    
+    # -1 表示无限制
+    if limit == -1:
+        return {
+            'success': True,
+            'has_limit': True,
+            'remaining': -1,
+            'limit': -1,
+            'message': 'Unlimited'
+        }
+    
+    # TODO: 实际应查询用户本月使用次数
+    # 这里简化处理
+    used_count = 0  # 应从数据库查询
+    remaining = max(0, limit - used_count)
+    
+    return {
+        'success': True,
+        'has_limit': remaining > 0,
+        'remaining': remaining,
+        'limit': limit,
+        'used': used_count
+    }
+
+
+# ============================================================================
+# Webhook 处理（简化版）
+# ============================================================================
+
+def handle_stripe_webhook(payload: bytes, signature: str) -> Dict:
+    """
+    处理 Stripe Webhook
+    
+    Args:
+        payload: 原始请求体
+        signature: Stripe 签名
+    
+    Returns:
+        dict: 处理结果
+    """
+    try:
+        # 验证签名
+        event = stripe.Webhook.construct_event(
+            payload, signature, STRIPE_WEBHOOK_SECRET
+        )
+        
+        print(f"Received webhook event: {event['type']}")
+        
+        # 处理不同类型的事件
+        if event['type'] == 'checkout.session.completed':
+            session = event['data']['object']
+            # TODO: 创建订阅记录
+            print(f"Checkout completed: {session['id']}")
+        
+        return {'success': True, 'event_id': event['id']}
+        
+    except Exception as e:
+        print(f"Webhook error: {e}")
+        return {'success': False, 'message': str(e)}
+
+
+# ============================================================================
+# 订阅取消
+# ============================================================================
+
+def cancel_user_subscription(user_id: int, cancel_at_period_end: bool = True) -> Dict:
+    """
+    取消用户订阅
+    
+    Args:
+        user_id: 用户 ID
+        cancel_at_period_end: 是否在周期结束时取消
+    
+    Returns:
+        dict: 取消结果
+    """
+    conn = None
+    cursor = None
+    try:
+        conn = _get_conn()
+        cursor = conn.cursor(cursor_factory=RealDictCursor)
+        
+        # 查询用户当前订阅
+        cursor.execute("""
+            SELECT subscription_id, provider, provider_ref
+            FROM payments.subscriptions
+            WHERE user_id = %s AND status = 'active'
+            ORDER BY start_at DESC
+            LIMIT 1
+        """, (user_id,))
+        
+        subscription = cursor.fetchone()
+        
+        if not subscription:
+            return {'success': False, 'message': 'No active subscription found'}
+        
+        if subscription['provider'] == 'stripe' and subscription['provider_ref']:
+            # 调用 Stripe API 取消订阅
+            stripe.Subscription.modify(
+                subscription['provider_ref'],
+                cancel_at_period_end=cancel_at_period_end
+            )
+        
+        # 更新数据库
+        if cancel_at_period_end:
+            cursor.execute("""
+                UPDATE payments.subscriptions
+                SET auto_renew = FALSE, updated_at = NOW()
+                WHERE subscription_id = %s
+            """, (subscription['subscription_id'],))
+        else:
+            cursor.execute("""
+                UPDATE payments.subscriptions
+                SET status = 'cancelled', updated_at = NOW()
+                WHERE subscription_id = %s
+            """, (subscription['subscription_id'],))
+        
+        conn.commit()
+        
+        return {
+            'success': True,
+            'message': 'Subscription cancelled successfully',
+            'cancel_at_period_end': cancel_at_period_end
+        }
+        
+    except Exception as e:
+        if conn:
+            conn.rollback()
+        print(f"Error cancelling subscription: {e}")
+        return {'success': False, 'message': str(e)}
+    finally:
+        if cursor:
+            cursor.close()
+        if conn:
+            conn.close()

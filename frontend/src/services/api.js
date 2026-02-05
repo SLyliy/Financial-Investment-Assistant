@@ -1,4 +1,6 @@
-const API_BASE_URL = 'http://localhost:8000';
+import { getApiBaseUrl, joinUrl } from './apiBaseUrl';
+
+const API_BASE_URL = getApiBaseUrl();
 
 class ApiService {
   constructor() {
@@ -6,9 +8,9 @@ class ApiService {
   }
 
   async makeRequest(endpoint, options = {}, type = '/v1') {
-    const url = `${this.baseURL}${type}${endpoint}`;
+    const url = joinUrl(this.baseURL, `${type}${endpoint}`);
 
-    console.log(`[API Service] Requesting from ${this.baseURL}${type}${endpoint}`);
+    console.log(`[API Service] Requesting from ${url}`);
     
     const defaultOptions = {
       headers: {
@@ -130,10 +132,25 @@ class ApiService {
   }
 
   // Get user's selected preference assets (crypto, stocks, forex, futures)
-  async getUserPreferenceAssets(username) {
-    return this.makeRequest(`/users/${username}/preference-assets`, {
-      method: 'GET',
-    });
+  async getUserPreferenceAssets(username, token = null) {
+    const storedToken =
+      token ||
+      localStorage.getItem('cryptoai_access_token') ||
+      localStorage.getItem('access_token');
+
+    const headers = {};
+    if (storedToken) {
+      headers['Authorization'] = `Bearer ${storedToken}`;
+    }
+
+    return this.makeRequest(
+      `/users/${username}/preference-assets`,
+      {
+        method: 'GET',
+        headers,
+      },
+      '/v1'
+    );
   }
 
   // Get market summary with technical indicators
