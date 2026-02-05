@@ -473,3 +473,289 @@ CREATE TABLE IF NOT EXISTS analytics.market_movers (
     created_at TIMESTAMPTZ DEFAULT now(),
     last_updated_at TIMESTAMPTZ DEFAULT now()
 );
+
+
+-- 订阅付费
+-- 套餐基础设计（套餐的价格和时间）
+CREATE TABLE IF NOT EXISTS payments.plans (
+    -- 基础信息
+    plan_key       TEXT PRIMARY KEY, -- 套餐类型：'free', 'basic_monthly', 'basic_yearly', ...
+    tier           TEXT NOT NULL DEFAULT 'free' CHECK (tier IN ('free','basic','premium','enterprise')), -- 订阅等级（默认free)
+    billing_cycle  TEXT NOT NULL DEFAULT 'none' CHECK (billing_cycle IN ('none','monthly','yearly')), -- 订阅周期(默认none)
+    price_cents    INT  NOT NULL DEFAULT 0 CHECK (price_cents >= 0), -- 套餐价格（按分结算，避免浮点误差）
+    currency       TEXT NOT NULL DEFAULT 'USD', -- 默认货币USD
+
+    -- 功能限制
+    news_analysis_limit    INT NOT NULL DEFAULT -1 CHECK (news_analysis_limit >= -1), -- 新闻分析次数限制（-1 表示无限）
+    social_analysis_limit  INT NOT NULL DEFAULT -1 CHECK (social_analysis_limit >= -1), -- 社交媒体分析次数限制（-1 表示无限）
+    data_access            TEXT NOT NULL DEFAULT 'basic' CHECK (data_access IN ('basic','limited','full')), -- 数据访问权限等级（默认基础）
+    sentiment_analysis     TEXT NOT NULL DEFAULT 'none' CHECK (sentiment_analysis IN ('none','limited','full')), -- 情绪分析功能权限
+    api_access             BOOLEAN NOT NULL DEFAULT FALSE, -- 是否允许 API 调用（防止滥用）
+    priority_support       BOOLEAN NOT NULL DEFAULT FALSE, -- 是否提供优先客服支持
+    duration_days          INT NULL CHECK (duration_days IS NULL OR duration_days > 0), -- 套餐持续时长（monthly可以使用30等）
+    -- 一致性约束
+    CHECK (
+        (billing_cycle = 'none' AND duration_days IS NULL)
+        OR
+        (billing_cycle IN ('monthly','yearly') AND duration_days IS NOT NULL AND duration_days > 0)
+    ),
+
+    -- 状态控制
+    is_visible     BOOLEAN NOT NULL DEFAULT TRUE, -- 是否对前端可见，默认可见
+    is_active      BOOLEAN NOT NULL DEFAULT TRUE, -- 是否允许售卖，默认都可购买
+
+    -- 套餐审计
+    description TEXT, -- 套餐描述
+    created_at  TIMESTAMPTZ NOT NULL DEFAULT now(), -- 套餐设计创建时间
+    updated_at  TIMESTAMPTZ NOT NULL DEFAULT now() -- 套餐设计更新时间
+);
+
+-- updated_at字段自动更新
+CREATE OR REPLACE FUNCTION payments.set_updated_at_if_changed()
+RETURNS TRIGGER AS $$
+BEGIN
+  IF ROW(NEW.*) IS DISTINCT FROM ROW(OLD.*) THEN
+    NEW.updated_at = now();
+  END IF;
+  RETURN NEW;
+END;
+$$ LANGUAGE plpgsql;
+
+CREATE OR REPLACE FUNCTION payments.set_updated_at()
+RETURNS TRIGGER AS $$
+BEGIN
+  NEW.updated_at = now();
+  RETURN NEW;
+END;
+$$ LANGUAGE plpgsql;
+
+DROP TRIGGER IF EXISTS trg_plans_set_updated_at ON payments.plans;
+
+CREATE TRIGGER trg_plans_set_updated_at
+BEFORE UPDATE ON payments.plans
+FOR EACH ROW
+EXECUTE FUNCTION payments.set_updated_at_if_changed();
+
+-- 用户订阅记录
+CREATE TABLE IF NOT EXISTS payments.subscriptions (
+    -- 基础信息
+    subscription_id BIGSERIAL PRIMARY KEY, -- 订阅号
+    user_id         BIGINT NOT NULL, -- 用户id
+    plan_key        TEXT   NOT NULL, -- 套餐类型
+
+    -- 订阅具体信息
+    status          TEXT   NOT NULL CHECK (status IN ('active','expired','cancelled','pending', 'past_due')), -- 订阅状态
+    start_at        TIMESTAMPTZ NOT NULL DEFAULT now(), -- 订阅开始时间
+    end_at          TIMESTAMPTZ NULL, -- 订阅结束时间
+    auto_renew      BOOLEAN NOT NULL DEFAULT FALSE, -- 是否自动续费
+    provider        TEXT NULL CHECK(provider IN ('mock','stripe','paypal')), -- 'mock'（测试用）/'stripe'/'paypal'
+    provider_ref    TEXT NULL,                      -- payment_intent/order_id etc.外部引用号，用于标定一个订单的支付记录，由支付平台产生
+
+    -- 订阅审计
+    created_at      TIMESTAMPTZ NOT NULL DEFAULT now(), -- 创建时间
+    updated_at      TIMESTAMPTZ NOT NULL DEFAULT now(), -- 更新时间
+
+    -- 约束条件
+    CONSTRAINT fk_sub_user -- user id外键
+      FOREIGN KEY (user_id) REFERENCES auth.users(user_id) ON DELETE CASCADE,
+
+    CONSTRAINT fk_sub_plan -- 套餐类型外键
+      FOREIGN KEY (plan_key) REFERENCES payments.plans(plan_key),
+
+    CONSTRAINT chk_end_after_start -- 时间设定
+      CHECK (end_at IS NULL OR end_at > start_at)
+);
+
+-- 关键索引：查当前订阅/到期扫描（高频）
+CREATE INDEX IF NOT EXISTS idx_sub_user_status
+ON payments.subscriptions(user_id, status);
+
+CREATE INDEX IF NOT EXISTS idx_sub_end_at
+ON payments.subscriptions(end_at);
+
+-- 取最新一条（ORDER BY start_at DESC LIMIT 1）
+CREATE INDEX IF NOT EXISTS idx_sub_user_status_start_desc
+  ON payments.subscriptions (user_id, status, start_at DESC);
+
+-- 确保每个用户同一时间最多只有一条 active
+CREATE UNIQUE INDEX IF NOT EXISTS uq_sub_one_active_per_user
+ON payments.subscriptions(user_id)
+WHERE status = 'active';
+
+-- 外部引用幂等去重（防止webhook 重放、重复写入）
+CREATE UNIQUE INDEX IF NOT EXISTS uq_sub_provider_ref
+  ON payments.subscriptions (provider, provider_ref)
+  WHERE provider IS NOT NULL AND provider_ref IS NOT NULL;
+
+-- 权限查询索引
+CREATE INDEX IF NOT EXISTS idx_sub_user_status_start_desc
+  ON payments.subscriptions (user_id, status, start_at DESC);
+-- 使用方式
+-- SELECT
+--   p.plan_key,
+--   p.news_analysis_limit,
+--   p.social_analysis_limit,
+--   p.data_access,
+--   p.api_access,
+--   p.priority_support
+-- FROM payments.subscriptions s
+-- JOIN billing.plans p ON p.plan_key = s.plan_key
+-- WHERE s.user_id = $1
+--   AND s.status = 'active'
+--   AND (s.end_at IS NULL OR s.end_at > now())
+-- ORDER BY s.start_at DESC
+-- LIMIT 1;
+
+-- 自动更新日期的trigger
+DROP TRIGGER IF EXISTS trg_sub_updated_at ON payments.subscriptions;
+
+CREATE TRIGGER trg_sub_updated_at
+BEFORE UPDATE ON payments.subscriptions
+FOR EACH ROW
+EXECUTE FUNCTION payments.set_updated_at();
+
+
+-- ============================================================================
+-- Stripe 支付交易表（替换原有的 payments.transactions）
+-- ============================================================================
+DROP TABLE IF EXISTS payments.transactions CASCADE;
+
+CREATE TABLE IF NOT EXISTS payments.stripe_transactions (
+    -- 主键
+    id                          BIGSERIAL PRIMARY KEY,
+    
+    -- 关联信息
+    user_id                     BIGINT NOT NULL,
+    subscription_id             BIGINT NULL,
+    plan_key                    TEXT NOT NULL,
+    
+    -- Stripe 核心字段
+    stripe_payment_intent_id    TEXT NULL UNIQUE,
+    stripe_charge_id            TEXT NULL,
+    stripe_invoice_id           TEXT NULL,
+    
+    -- 金额信息
+    amount_cents                INT NOT NULL CHECK (amount_cents >= 0),
+    currency                    TEXT NOT NULL DEFAULT 'USD',
+    
+    -- 交易状态
+    status                      TEXT NOT NULL DEFAULT 'created' 
+        CHECK (status IN ('created', 'succeeded', 'pending', 'failed', 'refunded', 'canceled')),
+    
+    -- 支付方式信息
+    payment_method_type         TEXT NULL 
+        CHECK (payment_method_type IN ('card', 'alipay', 'wechat_pay', 'bank_transfer', 'apple_pay', 'google_pay')),
+    
+    -- 卡信息
+    card_brand                  TEXT NULL 
+        CHECK (card_brand IN ('visa', 'mastercard', 'amex', 'discover', 'diners', 'jcb', 'unionpay')),
+    card_last4                  TEXT NULL CHECK (card_last4 IS NULL OR LENGTH(card_last4) = 4),
+    card_exp_month              INT NULL CHECK (card_exp_month IS NULL OR (card_exp_month >= 1 AND card_exp_month <= 12)),
+    card_exp_year               INT NULL CHECK (card_exp_year IS NULL OR card_exp_year >= 2024),
+    
+    -- 收据和错误信息
+    receipt_url                 TEXT NULL,
+    error_code                  TEXT NULL,
+    error_message               TEXT NULL,
+    
+    -- 额外元数据
+    metadata                    JSONB NULL,
+    
+    -- 时间戳
+    paid_at                     TIMESTAMPTZ NULL,
+    created_at                  TIMESTAMPTZ NOT NULL DEFAULT now(),
+    updated_at                  TIMESTAMPTZ NOT NULL DEFAULT now(),
+    
+    -- 外键约束
+    CONSTRAINT fk_stripe_tx_user
+        FOREIGN KEY (user_id) REFERENCES auth.users(user_id) ON DELETE CASCADE,
+    
+    CONSTRAINT fk_stripe_tx_subscription
+        FOREIGN KEY (subscription_id) REFERENCES payments.subscriptions(subscription_id) ON DELETE SET NULL,
+    
+    CONSTRAINT fk_stripe_tx_plan
+        FOREIGN KEY (plan_key) REFERENCES payments.plans(plan_key)
+);
+
+-- ============================================================================
+-- 索引优化
+-- ============================================================================
+-- 用户查询索引（高频）
+CREATE INDEX IF NOT EXISTS idx_stripe_tx_user_created
+ON payments.stripe_transactions(user_id, created_at DESC);
+
+-- Stripe Payment Intent 查询索引（webhook 使用）
+CREATE INDEX IF NOT EXISTS idx_stripe_tx_payment_intent
+ON payments.stripe_transactions(stripe_payment_intent_id)
+WHERE stripe_payment_intent_id IS NOT NULL;
+
+-- Stripe Charge 查询索引
+CREATE INDEX IF NOT EXISTS idx_stripe_tx_charge_id
+ON payments.stripe_transactions(stripe_charge_id)
+WHERE stripe_charge_id IS NOT NULL;
+
+-- Stripe Invoice 查询索引
+CREATE INDEX IF NOT EXISTS idx_stripe_tx_invoice_id
+ON payments.stripe_transactions(stripe_invoice_id)
+WHERE stripe_invoice_id IS NOT NULL;
+
+-- 订阅关联查询索引
+CREATE INDEX IF NOT EXISTS idx_stripe_tx_subscription
+ON payments.stripe_transactions(subscription_id)
+WHERE subscription_id IS NOT NULL;
+
+-- 状态查询索引
+CREATE INDEX IF NOT EXISTS idx_stripe_tx_status
+ON payments.stripe_transactions(status, created_at DESC);
+
+-- 支付方式统计索引
+CREATE INDEX IF NOT EXISTS idx_stripe_tx_payment_method
+ON payments.stripe_transactions(payment_method_type, created_at DESC);
+
+-- 支付时间查询索引
+CREATE INDEX IF NOT EXISTS idx_stripe_tx_paid_at
+ON payments.stripe_transactions(paid_at DESC)
+WHERE paid_at IS NOT NULL;
+
+-- ============================================================================
+-- 触发器：自动更新 updated_at
+-- ============================================================================
+DROP TRIGGER IF EXISTS trg_stripe_tx_updated_at ON payments.stripe_transactions;
+
+CREATE TRIGGER trg_stripe_tx_updated_at
+BEFORE UPDATE ON payments.stripe_transactions
+FOR EACH ROW
+EXECUTE FUNCTION payments.set_updated_at();
+
+
+
+
+
+-- ============================================================================
+-- Stripe Webhook 事件日志表
+-- ============================================================================
+CREATE TABLE IF NOT EXISTS payments.stripe_webhook_events (
+    event_id                TEXT PRIMARY KEY,
+    event_type              TEXT NOT NULL,
+    event_data              JSONB NOT NULL,
+    
+    -- 处理状态
+    processed               BOOLEAN NOT NULL DEFAULT FALSE,
+    processed_at            TIMESTAMPTZ NULL,
+    error_message           TEXT NULL,
+    retry_count             INT NOT NULL DEFAULT 0,
+    
+    -- 关联交易
+    related_transaction_id  BIGINT NULL REFERENCES payments.stripe_transactions(id),
+    
+    -- 审计
+    received_at             TIMESTAMPTZ NOT NULL DEFAULT now(),
+    created_at              TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+-- 索引
+CREATE INDEX IF NOT EXISTS idx_stripe_webhook_processed 
+ON payments.stripe_webhook_events(processed, received_at);
+
+CREATE INDEX IF NOT EXISTS idx_stripe_webhook_event_type 
+ON payments.stripe_webhook_events(event_type, received_at DESC);

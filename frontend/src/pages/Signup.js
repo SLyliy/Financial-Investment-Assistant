@@ -17,11 +17,15 @@ const Signup = () => {
   const [showPassword, setShowPassword] = useState(false);
   const [showConfirmPassword, setShowConfirmPassword] = useState(false);
   const [loading, setLoading] = useState(false);
+  const [otpLoading, setOtpLoading] = useState(false);
+  const [otpCode, setOtpCode] = useState('');
+  const [otpSent, setOtpSent] = useState(false);
+  const [otpVerified, setOtpVerified] = useState(false);
   const [error, setError] = useState('');
   const [success, setSuccess] = useState('');
   const [fieldErrors, setFieldErrors] = useState({});
 
-  const { signup } = useAuth();
+  const { signup, sendSignupOtp, verifySignupOtp } = useAuth();
   const navigate = useNavigate();
 
   const validateForm = () => {
@@ -42,6 +46,11 @@ const Signup = () => {
 
 
   const handleChange = (e) => {
+    if (e.target.name === 'email') {
+      setOtpCode('');
+      setOtpSent(false);
+      setOtpVerified(false);
+    }
     setFormData({
       ...formData,
       [e.target.name]: e.target.value,
@@ -59,6 +68,10 @@ const Signup = () => {
     e.preventDefault();
     setError('');
     setSuccess('');
+    if (!otpVerified) {
+      setError('Please verify your email with the code before signing up.');
+      return;
+    }
     const errors = validateForm();
     setFieldErrors(errors);
     if (Object.keys(errors).length > 0) return;
@@ -86,8 +99,64 @@ const Signup = () => {
       formData.username.trim() &&
       formData.email.trim() &&
       formData.password &&
-      formData.confirmPassword
+      formData.confirmPassword &&
+      otpVerified
     );
+  };
+
+  const handleSendCode = async () => {
+    setError('');
+    setSuccess('');
+    if (!formData.email.trim() || !emailRegex.test(formData.email)) {
+      setError('Please enter a valid email address.');
+      return;
+    }
+    setOtpLoading(true);
+    try {
+      const result = await sendSignupOtp(formData.email);
+      if (result.success) {
+        setOtpSent(true);
+        setSuccess(result.message || 'Verification code sent.');
+      } else {
+        setError(stripStatusCodePrefix(result.message));
+      }
+    } catch (err) {
+      setError(stripStatusCodePrefix(err.message || 'Failed to send verification code.'));
+    } finally {
+      setOtpLoading(false);
+    }
+  };
+
+  const handleVerifyCode = async () => {
+    if (otpLoading || otpVerified) return;
+    setError('');
+    setSuccess('');
+    if (!otpSent) {
+      setError('Please send a verification code first.');
+      return;
+    }
+    if (!formData.email.trim() || !emailRegex.test(formData.email)) {
+      setError('Please enter a valid email address.');
+      return;
+    }
+    if (!otpCode.trim()) {
+      setError('Please enter the verification code.');
+      return;
+    }
+    setOtpLoading(true);
+    try {
+      const result = await verifySignupOtp(formData.email, otpCode.trim());
+      if (result.success) {
+        setOtpVerified(true);
+        setSuccess(result.message || 'Email verified.');
+      } else {
+        setError(stripStatusCodePrefix(result.message));
+      }
+    } catch (err) {
+      setError(stripStatusCodePrefix(err.message || 'Verification failed.'));
+    } finally {
+      setOtpLoading(false);
+    }
   };
 
   return (
@@ -244,6 +313,45 @@ const Signup = () => {
               <p className="text-destructive text-sm flex items-center gap-1">
                 <AlertCircle className="h-3 w-3" />
                 {fieldErrors.email}
+              </p>
+            )}
+          </div>
+
+          {/* Email Verification */}
+          <div className="pt-2 border-t border-border/60 space-y-3">
+            <p className="text-xs text-muted-foreground">Verify your email before creating an account</p>
+            <div className="flex gap-2">
+              <motion.button
+                type="button"
+                onClick={handleSendCode}
+                className="flex-1 py-3 bg-background/50 border border-border rounded-xl text-foreground font-medium hover:border-primary/60 transition-all disabled:opacity-60"
+                disabled={otpLoading || !formData.email.trim()}
+                whileHover={{ scale: 1.01 }}
+                whileTap={{ scale: 0.99 }}
+              >
+                {otpLoading ? 'Sending...' : 'Send Code'}
+              </motion.button>
+              <input
+                name="otp"
+                placeholder="OTP code"
+                value={otpCode}
+                onChange={(e) => setOtpCode(e.target.value)}
+                className="w-40 px-3 py-3 bg-background/50 border border-border rounded-xl text-foreground placeholder:text-muted-foreground backdrop-blur-sm transition-all focus:outline-none focus:border-primary focus:bg-background/80 focus:ring-4 focus:ring-primary/10"
+              />
+            </div>
+            <motion.button
+              type="button"
+              onClick={handleVerifyCode}
+              className="w-full py-3 bg-gradient-to-r from-primary/80 to-purple-600/80 text-primary-foreground font-semibold rounded-xl transition-all hover:shadow-lg hover:shadow-primary/30 disabled:opacity-60"
+              disabled={otpLoading || otpVerified || !formData.email.trim() || !otpCode.trim()}
+              whileHover={{ scale: 1.01 }}
+              whileTap={{ scale: 0.99 }}
+            >
+              {otpLoading ? 'Verifying...' : otpVerified ? 'Verified' : 'Verify Email'}
+            </motion.button>
+            {otpSent && !otpVerified && (
+              <p className="text-xs text-muted-foreground">
+                Enter the code sent to your email.
               </p>
             )}
           </div>

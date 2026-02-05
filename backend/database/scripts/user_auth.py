@@ -21,6 +21,19 @@ SECRET_KEY = os.getenv("SECRET_KEY")
 ALGORITHM = os.getenv("ALGORITHM", "HS256")
 ACCESS_TOKEN_EXPIRE_MINUTES = int(os.getenv("ACCESS_TOKEN_EXPIRE_MINUTES", "30"))
 
+def get_access_token_from_request(request: Request) -> str:
+    auth_header = request.headers.get("authorization") or request.headers.get("Authorization")
+    if auth_header:
+        parts = auth_header.split(" ", 1)
+        if len(parts) == 2 and parts[0].lower() == "bearer" and parts[1].strip():
+            return parts[1].strip()
+
+    token = request.cookies.get("access_token")
+    if token:
+        return token
+
+    raise HTTPException(status_code=401, detail="No access token found")
+
 
 # Function to create JWT access token for user
 # It creates a temporary session token based on the user details.
@@ -343,19 +356,41 @@ def get_user_details(access_token):
 
         user_details = cursor.fetchone()
 
-        if not user_details:
-            raise HTTPException(status_code=404, detail="User not found")
+        if user_details:
+            user_dict = {
+                "user_id": user_details[0],
+                "full_name": user_details[1],
+                "username": user_details[2],
+                "email": user_details[3],
+                "last_login_at": user_details[4],
+                "is_active": user_details[5],
+            }
+            return {"success": True, "user": user_dict}
 
-        user_dict = {
-            "user_id": user_details[0],
-            "full_name": user_details[1],
-            "username": user_details[2],
-            "email": user_details[3],
-            "last_login_at": user_details[4],
-            "is_active": user_details[5],
-        }
+        # Fallback to token claims when DB user is missing (virtual users)
+        allow_virtual = os.getenv("ALLOW_VIRTUAL_USERS", "false").lower() == "true"
+        if allow_virtual:
+            payload = verify_token(access_token)
+            if not payload:
+                raise HTTPException(status_code=401, detail="Invalid or expired token")
+            raw_user_id = payload.get("sub")
+            try:
+                user_id = int(raw_user_id)
+            except Exception:
+                user_id = 0
+            email = payload.get("email") or ""
+            username = payload.get("username") or (email.split("@")[0] if email else "user")
+            user_dict = {
+                "user_id": user_id,
+                "full_name": email or username,
+                "username": username,
+                "email": email,
+                "last_login_at": None,
+                "is_active": True,
+            }
+            return {"success": True, "user": user_dict}
 
-        return {"success": True, "user": user_dict}
+        raise HTTPException(status_code=404, detail="User not found")
 
     except Exception as e:
         print(f"Error during fetching user details: {e}")
@@ -368,14 +403,53 @@ def get_user_details(access_token):
             conn.close()
 
 
+def get_user_by_email(email: str) -> Optional[Dict[str, Any]]:
+    conn = None
+    cursor = None
+    try:
+        conn = psycopg2.connect(os.getenv("DATABASE_URL"))
+        cursor = conn.cursor()
+
+        cursor.execute(
+            """
+            SELECT
+                user_id,
+                full_name,
+                username,
+                email,
+                last_login_at,
+                is_active
+            FROM auth.users
+            WHERE email = %s
+        """,
+            (email,),
+        )
+
+        user_details = cursor.fetchone()
+        if not user_details:
+            return None
+
+        return {
+            "user_id": user_details[0],
+            "full_name": user_details[1],
+            "username": user_details[2],
+            "email": user_details[3],
+            "last_login_at": user_details[4],
+            "is_active": user_details[5],
+        }
+    finally:
+        if "cursor" in locals() and cursor:
+            cursor.close()
+        if "conn" in locals() and conn:
+            conn.close()
+
+
 # Dependency function used in protected routes to retrieve the full user object
 # based on the access token stored in the request cookies.
 # It verifies the token and fetches user details from the database.
 def get_current_user_from_cookie(request: Request) -> dict:
 
-    token = request.cookies.get("access_token")
-    if not token:
-        raise HTTPException(status_code=401, detail="No access token found")
+    token = get_access_token_from_request(request)
 
     # Get user details using the token
     user_details_result = get_user_details(token)
@@ -394,8 +468,5 @@ def get_current_user_id_from_cookie(request: Request) -> str:
     from the access token stored in the request cookies.
     It verifies the token and extracts the user ID from the payload.
     """
-    token = request.cookies.get("access_token")
-    if not token:
-        raise HTTPException(status_code=401, detail="No access token found")
-
+    token = get_access_token_from_request(request)
     return get_user_id_from_token(token)
