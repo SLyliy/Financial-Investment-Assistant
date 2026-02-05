@@ -4,12 +4,13 @@ import { useLocation, useNavigate, Link } from 'react-router-dom';
 import { FaArrowLeft, FaCheck, FaCreditCard, FaLock, FaShieldAlt } from 'react-icons/fa';
 import PaymentMethodSelector from '../components/payment/PaymentMethodSelector';
 import { paymentService } from '../services/paymentService';
+import { getApiBaseUrl, joinUrl } from '../services/apiBaseUrl';
 
-// ✅ 加载 Stripe.js（使用 CDN）
+// Load Stripe.js (CDN)
 const loadStripeFromCDN = () => {
   return new Promise((resolve, reject) => {
     if (window.Stripe) {
-      console.log('🔑 Stripe already loaded');
+      console.log('Stripe already loaded');
       resolve(true);
       return;
     }
@@ -21,16 +22,16 @@ const loadStripeFromCDN = () => {
     script.onload = () => {
       const key = import.meta.env.VITE_STRIPE_PUBLISHABLE_KEY;
       if (!key) {
-        console.error('❌ VITE_STRIPE_PUBLISHABLE_KEY is not defined');
+        console.error('VITE_STRIPE_PUBLISHABLE_KEY is not defined');
         reject(new Error('Stripe key not configured'));
         return;
       }
-      console.log('🔑 Stripe loaded from CDN with key:', key.substring(0, 20) + '...');
+      console.log('Stripe loaded from CDN with key:', key.substring(0, 20) + '...');
       resolve(true);
     };
 
     script.onerror = () => {
-      console.error('❌ Failed to load Stripe.js from CDN');
+      console.error('Failed to load Stripe.js from CDN');
       reject(new Error('Failed to load Stripe'));
     };
 
@@ -53,12 +54,12 @@ const Checkout = () => {
   useEffect(() => {
     loadStripeFromCDN()
       .then(() => {
-        console.log('✅ Stripe loaded successfully');
+        console.log('Stripe loaded successfully');
         setStripeLoaded(true);
         setStripeLoading(false);
       })
       .catch((err) => {
-        console.error('❌ Stripe loading error:', err);
+        console.error('Stripe loading error:', err);
         setError('Failed to initialize payment system');
         setStripeLoading(false);
       });
@@ -71,11 +72,12 @@ const Checkout = () => {
     }
   }, [plan, navigate]);
 
-  const planDetails = {
+  const initialPlanDetails = {
     basic: {
       name: 'Basic',
-      plan_key: 'basic',
-      monthlyPrice: 1990,
+      plan_key_monthly: 'basic_monthly',
+      plan_key_yearly: 'basic_yearly',
+      monthlyPrice: 1999,
       yearlyPrice: 14900,
       features: [
         'Unlimited News Analysis',
@@ -85,20 +87,104 @@ const Checkout = () => {
         'Custom Watchlists',
         'Price Alerts'
       ]
+    },
+    premium: {
+      name: 'Premium',
+      plan_key_monthly: 'premium_monthly',
+      plan_key_yearly: 'premium_yearly',
+      monthlyPrice: 4999,
+      yearlyPrice: 37500,
+      features: [
+        'All Basic features included',
+        'Advanced analysis modules',
+        'Higher usage limits',
+        'Priority support',
+        'Advanced analytics',
+        'API access',
+        'Custom integrations'
+      ]
+    },
+    enterprise: {
+      name: 'Enterprise',
+      plan_key_monthly: 'enterprise_monthly',
+      plan_key_yearly: null,
+      monthlyPrice: 2500,
+      yearlyPrice: null,
+      features: [
+        'Multi-user access',
+        'Custom pricing and reporting',
+        'Dedicated account manager',
+        'SLA guarantee',
+        'On-premise deployment option',
+        'SSO & advanced security',
+        'Priority 24/7 support'
+      ]
     }
   };
 
+  const [planDetails, setPlanDetails] = useState(initialPlanDetails);
   const currentPlan = planDetails[plan] || planDetails.basic;
-  const isYearly = selectedBilling === 'yearly';
-  const planKey = `${currentPlan.plan_key}_${selectedBilling}`;
+  const hasYearly = currentPlan.yearlyPrice !== null && currentPlan.yearlyPrice !== undefined;
+  const isYearly = selectedBilling === 'yearly' && hasYearly;
+  const planKey = isYearly ? currentPlan.plan_key_yearly : currentPlan.plan_key_monthly;
   const priceInCents = isYearly ? currentPlan.yearlyPrice : currentPlan.monthlyPrice;
   const priceDisplay = (priceInCents / 100).toFixed(2);
   const monthlySavings = isYearly 
     ? ((currentPlan.monthlyPrice * 12 - currentPlan.yearlyPrice) / 100).toFixed(2) 
     : null;
 
+  useEffect(() => {
+    if (!hasYearly && selectedBilling === 'yearly') {
+      setSelectedBilling('monthly');
+    }
+  }, [hasYearly, selectedBilling]);
+
+  useEffect(() => {
+    let cancelled = false;
+    const loadPlans = async () => {
+      try {
+        const apiBaseUrl = getApiBaseUrl();
+        const response = await fetch(joinUrl(apiBaseUrl, '/v1/plans'));
+        if (!response.ok) throw new Error('Failed to load plans');
+        const data = await response.json();
+        if (!data?.success || !Array.isArray(data.plans)) {
+          throw new Error('Invalid plans response');
+        }
+
+        const nextDetails = { ...initialPlanDetails };
+        data.plans.forEach((planItem) => {
+          const tier = planItem.tier;
+          if (!nextDetails[tier]) return;
+          if (planItem.billing_cycle === 'monthly') {
+            nextDetails[tier] = {
+              ...nextDetails[tier],
+              plan_key_monthly: planItem.plan_key,
+              monthlyPrice: planItem.price_cents
+            };
+          }
+          if (planItem.billing_cycle === 'yearly') {
+            nextDetails[tier] = {
+              ...nextDetails[tier],
+              plan_key_yearly: planItem.plan_key,
+              yearlyPrice: planItem.price_cents
+            };
+          }
+        });
+
+        if (!cancelled) setPlanDetails(nextDetails);
+      } catch (err) {
+        console.error('Failed to load plan pricing:', err);
+      }
+    };
+
+    loadPlans();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
   const handleExpressPaymentSuccess = (paymentIntentId) => {
-    console.log('✅ Express payment succeeded:', paymentIntentId);
+    console.log('Express payment succeeded:', paymentIntentId);
     navigate('/payment/success', {
       state: { 
         paymentIntentId,
@@ -109,7 +195,7 @@ const Checkout = () => {
   };
 
   const handleExpressPaymentError = (errorMessage) => {
-    console.error('❌ Express payment failed:', errorMessage);
+    console.error('Express payment failed:', errorMessage);
     setError(errorMessage);
     setTimeout(() => setError(null), 3000);
   };
@@ -119,7 +205,7 @@ const Checkout = () => {
       setLoading(true);
       setError(null);
 
-      console.log('💳 Starting card payment for:', planKey);
+      console.log('Starting card payment for:', planKey);
 
       const data = await paymentService.createCheckoutSession(
         planKey,
@@ -129,13 +215,13 @@ const Checkout = () => {
       );
 
       if (data.success && data.session_url) {
-        console.log('✅ Redirecting to Stripe Checkout:', data.session_url);
+        console.log('Redirecting to Stripe Checkout:', data.session_url);
         window.location.href = data.session_url;
       } else {
         throw new Error(data.error || 'Failed to create checkout session');
       }
     } catch (err) {
-      console.error('❌ Checkout error:', err);
+      console.error('Checkout error:', err);
       setError(err.response?.data?.error || err.message || 'Failed to process payment');
     } finally {
       setLoading(false);
@@ -176,7 +262,7 @@ const Checkout = () => {
 
   return (
     <div className="min-h-screen flex flex-col md:flex-row">
-      {/* 左侧：套餐信息 */}
+      {/* Left: Plan Info */}
       <div className="w-full md:w-[45%] bg-gradient-to-br from-[#0f0f23] via-[#1a1a2e] to-[#16213e] p-8 md:p-12">
         <Link 
           to="/pricing" 
@@ -244,10 +330,13 @@ const Checkout = () => {
             </button>
             <button
               onClick={() => setSelectedBilling('yearly')}
+              disabled={!hasYearly}
               className={`flex-1 py-2 px-4 rounded-lg font-medium transition-all ${
                 isYearly
                   ? 'bg-blue-600 text-white'
-                  : 'text-gray-400 hover:text-white'
+                  : hasYearly
+                    ? 'text-gray-400 hover:text-white'
+                    : 'text-gray-600 cursor-not-allowed'
               }`}
             >
               Yearly
@@ -259,7 +348,7 @@ const Checkout = () => {
         </div>
       </div>
 
-      {/* 右侧：支付表单 */}
+      {/* Right: Payment */}
       <div className="w-full md:w-[55%] bg-white p-8 md:p-12 flex flex-col justify-center">
         <div className="max-w-md mx-auto w-full">
           <h2 className="text-2xl font-bold text-gray-900 mb-2">Choose payment method</h2>
@@ -275,7 +364,6 @@ const Checkout = () => {
             </motion.div>
           )}
 
-          {/* ✅ 支付方式选择器 */}
           <PaymentMethodSelector
             amount={priceInCents}
             currency="USD"

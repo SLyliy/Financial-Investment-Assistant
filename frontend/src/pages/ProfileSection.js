@@ -4,22 +4,16 @@ import { useAuth } from '../context/AuthContext';
 import { useNavigate } from 'react-router-dom';
 
 const QUESTION_CONFIG = [
-  { text: "How likely are you to add to a position after a 5–10% drop?", invert: true },
-  { text: "How often do you check your portfolio?", invert: true },
-  { text: "How uncomfortable do you feel when others profit while you are not invested?", invert: true },
-  { text: "How likely are you to deviate from your plan when people around you are buying?", invert: true },
-  { text: "How prone are you to making rushed, unplanned trades?", invert: true },
-  { text: "How uncomfortable do you feel during volatile market conditions?", invert: false },
-  { text: "I have a clearly defined trading plan.", invert: false },
-  { text: "How regularly do you use stop-loss orders?", invert: false },
-  { text: "How frequently do you trade?", invert: true },
-  { text: "During major market downturns, what have you typically done?", invert: false },
-];
-
-const PRIMARY_OPTIONS = [
-  { value: 'low', label: 'Low risk-inclined' },
-  { value: 'moderate', label: 'Moderate risk-inclined' },
-  { value: 'high', label: 'High risk-inclined' },
+  { text: "I am comfortable adding to an investment after a short-term price drop.", invert: true },
+  { text: "I frequently monitor my investment portfolio.", invert: true },
+  { text: "I feel uncomfortable missing out when others profit from market movements.", invert: true },
+  { text: "I am influenced by others’ actions when making investment decisions.", invert: true },
+  { text: "I sometimes make trades without a predefined plan.", invert: true },
+  { text: "Market volatility makes me uncomfortable.", invert: false },
+  { text: "I follow a clearly defined investment or trading plan.", invert: false },
+  { text: "I regularly use risk control tools such as stop-loss orders.", invert: false },
+  { text: "I trade or rebalance my investments frequently.", invert: true },
+  { text: "I remain invested during major market downturns.", invert: false },
 ];
 
 const toOutcome = (value, invert = false) => {
@@ -27,6 +21,32 @@ const toOutcome = (value, invert = false) => {
   if (score <= 33) return invert ? 'green' : 'red';
   if (score <= 66) return 'yellow';
   return invert ? 'red' : 'green';
+};
+
+const toLikertScore = (value) => {
+  const score = Math.max(0, Math.min(100, Number(value)));
+  if (score <= 20) return 1;
+  if (score <= 40) return 2;
+  if (score <= 60) return 3;
+  if (score <= 80) return 4;
+  return 5;
+};
+
+const toRiskScore = (value, invert = false) => {
+  const base = toLikertScore(value);
+  return invert ? 6 - base : base;
+};
+
+const classifyRiskLevel = (totalRiskScore) => {
+  if (totalRiskScore <= 22) return 'low';
+  if (totalRiskScore <= 36) return 'medium';
+  return 'high';
+};
+
+const RISK_LABELS = {
+  low: 'Low Risk-Inclined',
+  medium: 'Medium Risk-Inclined',
+  high: 'High Risk-Inclined',
 };
 
 const computeAwareness = (greenCount, redCount) => {
@@ -44,23 +64,18 @@ const ProfileSection = () => {
   const [currentQuestionIndex, setCurrentQuestionIndex] = useState(0);
   const [persistedProfile, setPersistedProfile] = useState(null);
   const [answers, setAnswers] = useState({});
-  const [primaryRiskProfile, setPrimaryRiskProfile] = useState(null);
   const { updateUserPreferences, user } = useAuth();
   const STORAGE_KEY = 'investmentProfile_v1';
 
-  const totalSteps = TOTAL_PSYCH_QUESTIONS + 2; // 10 questions + primary selection + summary
+  const totalSteps = TOTAL_PSYCH_QUESTIONS + 1; // 10 questions + summary
   const stage =
     currentQuestionIndex < TOTAL_PSYCH_QUESTIONS
       ? 'psychological'
-      : currentQuestionIndex === TOTAL_PSYCH_QUESTIONS
-        ? 'primaryRiskSelection'
-        : 'summary';
+      : 'summary';
   const hasAnsweredCurrent =
     stage === 'psychological'
       ? answers[currentQuestionIndex] !== undefined
-      : stage === 'primaryRiskSelection'
-        ? !!primaryRiskProfile
-        : true;
+      : true;
 
   const handleRangeChange = (value) => {
     setAnswers(prev => ({
@@ -74,11 +89,6 @@ const ProfileSection = () => {
       setCurrentQuestionIndex(prev => prev + 1);
       return;
     }
-    if (stage === 'primaryRiskSelection') {
-      if (!primaryRiskProfile) return;
-      setCurrentQuestionIndex(prev => prev + 1);
-      return;
-    }
     if (stage === 'summary') {
       handleFinish();
     }
@@ -86,7 +96,7 @@ const ProfileSection = () => {
 
   const handlePrevious = () => {
     if (stage === 'summary') {
-      setCurrentQuestionIndex(TOTAL_PSYCH_QUESTIONS);
+      setCurrentQuestionIndex(TOTAL_PSYCH_QUESTIONS - 1);
       return;
     }
     if (currentQuestionIndex > 0) {
@@ -135,6 +145,22 @@ const ProfileSection = () => {
     };
   }, [answers, allPsychAnswered, persistedProfile]);
 
+  const totalRiskScore = useMemo(() => {
+    if (!allPsychAnswered) {
+      return persistedProfile?.totalRiskScore ?? null;
+    }
+    return QUESTION_CONFIG.reduce((sum, q, idx) => (
+      sum + toRiskScore(answers[idx], q.invert)
+    ), 0);
+  }, [answers, allPsychAnswered, persistedProfile]);
+
+  const calculatedRiskLevel = useMemo(() => {
+    if (totalRiskScore === null) {
+      return persistedProfile?.primaryRiskProfile || null;
+    }
+    return classifyRiskLevel(totalRiskScore);
+  }, [persistedProfile, totalRiskScore]);
+
   // Derive simple behavioral flags for informational copy only; no scoring or reclassification.
   const behavioralFlags = useMemo(() => {
     if (persistedProfile?.behavioralFlags && !allPsychAnswered) {
@@ -152,53 +178,25 @@ const ProfileSection = () => {
     };
   }, [answers, allPsychAnswered, persistedProfile]);
 
-  // Determine mismatch severity between selected profile and behavioral awareness; informational only.
-  // Mild covers adjacent differences; moderate covers adjacent differences with supporting signals; strong covers opposing ends.
-  const discrepancySeverity = useMemo(() => {
-    if (!primaryRiskProfile || !awarenessSummary.level) return 'none';
-    const higherRiskSignals = behavioralFlags.fomo_flag || behavioralFlags.impulsive_flag || behavioralFlags.overactive_flag;
-
-    if (primaryRiskProfile === 'low' && awarenessSummary.level === 'high') return 'strong';
-    if (primaryRiskProfile === 'high' && awarenessSummary.level === 'low') return 'strong';
-
-    if (primaryRiskProfile === 'low' && awarenessSummary.level === 'medium') {
-      return higherRiskSignals ? 'moderate' : 'mild';
-    }
-    if (primaryRiskProfile === 'high' && awarenessSummary.level === 'medium') {
-      return higherRiskSignals ? 'mild' : 'moderate';
-    }
-    if (primaryRiskProfile === 'medium' && (awarenessSummary.level === 'low' || awarenessSummary.level === 'high')) {
-      return 'mild';
-    }
-    return 'none';
-  }, [primaryRiskProfile, awarenessSummary.level, behavioralFlags]);
-
-  // Derive informational-only notice text for misalignment between selected profile and behavioral awareness.
-  // The notice is descriptive and does not alter the user-selected primary risk profile.
-  const awarenessNotice = useMemo(() => {
-    if (!primaryRiskProfile || !awarenessSummary.level || discrepancySeverity === 'none') return null;
-    if (discrepancySeverity === 'strong') {
-      return "Some of your responses suggest a higher tolerance for market volatility than your selected risk approach. This information is provided to support self-awareness only and does not change your selected primary risk profile.";
-    }
-    if (discrepancySeverity === 'moderate') {
-      return "Your responses suggest behavioral patterns that may not fully align with your selected risk approach, particularly in relation to market volatility. This information is provided for awareness only.";
-    }
-    return "Some of your responses indicate behavioral tendencies that differ slightly from your selected risk approach. This note is provided for awareness only and does not affect your selected profile.";
-  }, [primaryRiskProfile, awarenessSummary.level, discrepancySeverity]);
-
   const handleFinish = async () => {
-    if (!allPsychAnswered || !primaryRiskProfile) return;
+    if (!calculatedRiskLevel) return;
+    if (!allPsychAnswered) {
+      if (persistedProfile) {
+        navigate('/');
+      }
+      return;
+    }
 
     setIsSubmitting(true);
     const profileData = {
-      primaryRiskProfile,
+      primaryRiskProfile: calculatedRiskLevel,
+      totalRiskScore,
       behavioralFlags,
       riskAwareness: {
         level: awarenessSummary.level,
         greenCount: awarenessSummary.greenCount,
         redCount: awarenessSummary.redCount,
         perQuestionOutcomes: awarenessSummary.perQuestionOutcomes,
-        discrepancy,
       },
     };
     const payload = {
@@ -210,7 +208,7 @@ const ProfileSection = () => {
       await updateUserPreferences(payload);
       // Persist a local copy so the user doesn't need to re-complete if they revisit.
       localStorage.setItem(STORAGE_KEY, JSON.stringify(profileData));
-      navigate('/dashboard');
+      navigate('/');
     } catch (error) {
       console.error('Error saving profile payload:', error);
     } finally {
@@ -223,8 +221,7 @@ const ProfileSection = () => {
     const fromUser = user?.preferences?.investmentProfile;
     if (fromUser) {
       setPersistedProfile(fromUser);
-      setPrimaryRiskProfile(fromUser.primaryRiskProfile || null);
-      setCurrentQuestionIndex(TOTAL_PSYCH_QUESTIONS + 1);
+      setCurrentQuestionIndex(TOTAL_PSYCH_QUESTIONS);
       return;
     }
     try {
@@ -232,8 +229,7 @@ const ProfileSection = () => {
       if (cached) {
         const parsed = JSON.parse(cached);
         setPersistedProfile(parsed);
-        setPrimaryRiskProfile(parsed.primaryRiskProfile || null);
-        setCurrentQuestionIndex(TOTAL_PSYCH_QUESTIONS + 1);
+        setCurrentQuestionIndex(TOTAL_PSYCH_QUESTIONS);
       }
     } catch (e) {
       console.error('Failed to load cached investment profile:', e);
@@ -246,7 +242,7 @@ const ProfileSection = () => {
     <div className="min-h-screen bg-background py-8 px-4 mt-10 flex flex-col items-center">
       <h1 className="font-bold text-center mb-2">Investment Profile Assessment</h1>
       <span className="mb-8 text-center">
-        Complete your psychological prompts and select your primary risk profile.
+        Complete your psychological prompts to finish your profile.
       </span>
 
       {stage !== 'summary' && (
@@ -279,72 +275,22 @@ const ProfileSection = () => {
         </div>
       )}
 
-      {stage === 'primaryRiskSelection' && (
-        <div className="w-full max-w-3xl mb-8 bg-card/70 border border-border rounded-xl p-4">
-          <div className="mb-4">
-            <h2 className="text-xl font-semibold text-foreground">Select Your Primary Risk Profile</h2>
-            <p className="text-sm text-muted-foreground">
-              This selection defines your main investment risk approach.
-            </p>
-          </div>
-          <div className="grid gap-3 sm:grid-cols-1">
-            {PRIMARY_OPTIONS.map(opt => (
-              <button
-                key={opt.value}
-                type="button"
-                onClick={() => setPrimaryRiskProfile(opt.value)}
-                className={`w-full text-left rounded-lg border px-4 py-3 transition focus:outline-none ${
-                  primaryRiskProfile === opt.value
-                    ? 'border-primary bg-primary/10 shadow-sm'
-                    : 'border-border hover:border-primary/60'
-                }`}
-              >
-                <div className="font-semibold text-foreground">{opt.label}</div>
-                <div className="text-xs text-muted-foreground mt-1">Explicit selection required.</div>
-              </button>
-            ))}
-          </div>
-        </div>
-      )}
-
       {stage === 'summary' && (
         <div className="w-full max-w-3xl mb-8 bg-card/70 border border-border rounded-xl p-4">
-          <h2 className="text-xl font-semibold text-foreground mb-2">Summary</h2>
+          <h2 className="text-xl font-semibold text-foreground mb-2">Your Calculated Risk Profile</h2>
           <p className="text-sm text-muted-foreground mb-4">
-            Review your selections before saving. Labels are informational only.
+            Based on your responses to the previous questions, the system has assessed your overall investment risk tolerance.
           </p>
           <div className="flex flex-col gap-3">
             <div className="rounded-lg border border-border px-3 py-2">
-              <div className="text-xs uppercase text-muted-foreground">Primary risk profile</div>
+              <div className="text-xs uppercase text-muted-foreground">Risk profile</div>
               <div className="text-sm font-semibold text-foreground">
-                {primaryRiskProfile
-                  ? PRIMARY_OPTIONS.find(o => o.value === primaryRiskProfile)?.label
-                  : 'Not selected'}
+                {calculatedRiskLevel ? RISK_LABELS[calculatedRiskLevel] : '—'}
               </div>
             </div>
-            <div className="rounded-lg border border-border px-3 py-2">
-              <div className="text-xs uppercase text-muted-foreground">Behavioral awareness</div>
-              <div className="text-sm font-semibold text-foreground capitalize">
-                {awarenessSummary.level || '—'}
-              </div>
-              <div className="text-xs text-muted-foreground">
-                Behavioral indicators observed · Green: {awarenessSummary.greenCount} · Red: {awarenessSummary.redCount}
-              </div>
-              {awarenessNotice && (
-                <div
-                  className={`mt-3 rounded-lg border px-3 py-2 text-xs leading-relaxed flex gap-2 items-start ${
-                    discrepancySeverity === 'strong'
-                      ? 'border-primary/70 bg-primary/10 text-foreground'
-                      : discrepancySeverity === 'moderate'
-                        ? 'border-primary/60 bg-primary/5 text-foreground'
-                        : 'border-border/70 bg-muted/30 text-foreground/90'
-                  }`}
-                >
-                  <span aria-hidden="true">ℹ️</span>
-                  <span>{awarenessNotice}</span>
-                </div>
-              )}
-            </div>
+            <p className="text-xs text-muted-foreground">
+              This result is generated automatically from your behavioral responses and does not require manual selection.
+            </p>
           </div>
         </div>
       )}
@@ -361,7 +307,7 @@ const ProfileSection = () => {
         {stage === 'summary' ? (
           <button
             className="w-full sm:w-auto min-w-[140px] px-6 py-3 bg-gradient-to-r from-green-500 to-emerald-600 hover:shadow-lg hover:shadow-green-500/30 text-white rounded-xl font-semibold transition-all duration-300 hover:-translate-y-0.5 disabled:opacity-50 disabled:cursor-not-allowed disabled:hover:translate-y-0 disabled:hover:shadow-none"
-            disabled={!allPsychAnswered || !primaryRiskProfile || isSubmitting}
+            disabled={!calculatedRiskLevel || isSubmitting || (!allPsychAnswered && !persistedProfile)}
             onClick={handleFinish}
           >
             {isSubmitting ? 'Saving...' : 'Submit'}

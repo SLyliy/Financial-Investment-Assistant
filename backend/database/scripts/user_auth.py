@@ -428,10 +428,80 @@ def get_user_details(access_token):
 
         user_details = cursor.fetchone()
 
-        if not user_details:
-            raise HTTPException(status_code=404, detail="User not found")
+        if user_details:
+            user_dict = {
+                "user_id": user_details[0],
+                "full_name": user_details[1],
+                "username": user_details[2],
+                "email": user_details[3],
+                "last_login_at": user_details[4],
+                "is_active": user_details[5],
+            }
+            return {"success": True, "user": user_dict}
 
-        user_dict = {
+        # Fallback to token claims when DB user is missing (virtual users)
+        allow_virtual = os.getenv("ALLOW_VIRTUAL_USERS", "false").lower() == "true"
+        if allow_virtual:
+            payload = verify_token(access_token)
+            if not payload:
+                raise HTTPException(status_code=401, detail="Invalid or expired token")
+            raw_user_id = payload.get("sub")
+            try:
+                user_id = int(raw_user_id)
+            except Exception:
+                user_id = 0
+            email = payload.get("email") or ""
+            username = payload.get("username") or (email.split("@")[0] if email else "user")
+            user_dict = {
+                "user_id": user_id,
+                "full_name": email or username,
+                "username": username,
+                "email": email,
+                "last_login_at": None,
+                "is_active": True,
+            }
+            return {"success": True, "user": user_dict}
+
+        raise HTTPException(status_code=404, detail="User not found")
+
+    except Exception as e:
+        print(f"Error during fetching user details: {e}")
+        return {"success": False, "message": str(e)}
+
+    finally:
+        if "cursor" in locals() and cursor:
+            cursor.close()
+        if "conn" in locals() and conn:
+            conn.close()
+
+
+def get_user_by_email(email: str) -> Optional[Dict[str, Any]]:
+    conn = None
+    cursor = None
+    try:
+        conn = psycopg2.connect(os.getenv("DATABASE_URL"))
+        cursor = conn.cursor()
+
+        cursor.execute(
+            """
+            SELECT
+                user_id,
+                full_name,
+                username,
+                email,
+                last_login_at,
+                is_active
+            FROM auth.users
+            WHERE email = %s
+        """,
+            (email,),
+        )
+
+        user_details = cursor.fetchone()
+        if not user_details:
+            return None
+
+        return {
             "user_id": user_details[0],
             "full_name": user_details[1],
             "username": user_details[2],
@@ -441,13 +511,6 @@ def get_user_details(access_token):
             "user_type": user_details[6],
             "influencer_code": user_details[7]
         }
-
-        return {"success": True, "user": user_dict}
-
-    except Exception as e:
-        print(f"Error during fetching user details: {e}")
-        return {"success": False, "message": str(e)}
-
     finally:
         if "cursor" in locals() and cursor:
             cursor.close()

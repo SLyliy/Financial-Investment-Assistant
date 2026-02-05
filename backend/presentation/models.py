@@ -56,6 +56,30 @@ class UserLoginRequest(BaseModel):
     influencer_code: Optional[str] = None
 
 
+class OtpSendRequest(BaseModel):
+    """
+    Request model for sending OTP to an email.
+    """
+    email: EmailStr
+
+
+class OtpVerifyRequest(BaseModel):
+    """
+    Request model for verifying OTP and issuing an IdP token.
+    """
+    email: EmailStr
+    code: str
+
+
+class OtpExchangeRequest(BaseModel):
+    """
+    Request model for exchanging IdP token for app JWT.
+    """
+    idp_token: str
+
+
+
+
 class UserLogoutRequest(BaseModel):
     """
     Request model for user logout (currently unused).
@@ -92,6 +116,16 @@ class UserResponse(BaseModel):
     is_active: bool
     user_type: str = "normal"
     influencer_code: Optional[str] = None
+
+
+class OtpExchangeResponse(BaseModel):
+    """
+    Response model for OTP login exchange.
+    """
+    success: bool
+    message: str
+    access_token: str
+    user: UserResponse
 
 
 class Exchange(str, Enum):

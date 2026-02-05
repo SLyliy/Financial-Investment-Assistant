@@ -146,18 +146,28 @@ def create_stripe_checkout_session(
         if not plan:
             return {'success': False, 'message': f'Plan {plan_key} not found or inactive'}
         
-        # 2. 获取 Stripe Price ID (需要在环境变量中配置)
-        stripe_price_id = os.getenv(f"STRIPE_PRICE_{plan_key.upper()}")
-        if not stripe_price_id:
-            return {'success': False, 'message': f'Stripe Price ID not configured for {plan_key}'}
-        
-        # 3. 创建 Stripe Checkout Session
+        # 2. Build line item from plan pricing to keep UI and Stripe aligned.
+        interval = None
+        if plan['billing_cycle'] == 'monthly':
+            interval = 'month'
+        elif plan['billing_cycle'] == 'yearly':
+            interval = 'year'
+
+        price_data = {
+            'currency': plan['currency'].lower(),
+            'unit_amount': int(plan['price_cents']),
+            'product_data': {
+                'name': f"{plan['tier'].capitalize()} ({plan['billing_cycle']})"
+            }
+        }
+        if plan['billing_cycle'] != 'none' and interval:
+            price_data['recurring'] = {'interval': interval}
+
+        line_item = {'price_data': price_data, 'quantity': 1}
+
         session = stripe.checkout.Session.create(
             payment_method_types=['card'],
-            line_items=[{
-                'price': stripe_price_id,
-                'quantity': 1
-            }],
+            line_items=[line_item],
             mode='subscription' if plan['billing_cycle'] != 'none' else 'payment',
             success_url=success_url + '?session_id={CHECKOUT_SESSION_ID}',
             cancel_url=cancel_url,
@@ -543,35 +553,203 @@ def check_user_subscription_limit(user_id: int, limit_type: str) -> Dict:
 
 def handle_stripe_webhook(payload: bytes, signature: str) -> Dict:
     """
-    处理 Stripe Webhook
+    ??? Stripe Webhook
     
     Args:
-        payload: 原始请求体
-        signature: Stripe 签名
+        payload: ????????
+        signature: Stripe ???
     
     Returns:
-        dict: 处理结果
+        dict: ??????
     """
+    conn = None
+    cursor = None
+    event = None
     try:
-        # 验证签名
+        # ??????
         event = stripe.Webhook.construct_event(
             payload, signature, STRIPE_WEBHOOK_SECRET
         )
         
         print(f"Received webhook event: {event['type']}")
         
-        # 处理不同类型的事件
+        conn = _get_conn()
+        cursor = conn.cursor(cursor_factory=RealDictCursor)
+        cursor.execute("""
+            INSERT INTO payments.stripe_webhook_events
+            (event_id, event_type, event_data, processed, created_at, received_at)
+            VALUES (%s, %s, %s, FALSE, NOW(), NOW())
+            ON CONFLICT (event_id) DO NOTHING
+        """, (
+            event['id'],
+            event['type'],
+            Json(event)
+        ))
+        conn.commit()
+        
         if event['type'] == 'checkout.session.completed':
             session = event['data']['object']
-            # TODO: 创建订阅记录
             print(f"Checkout completed: {session['id']}")
+            record_result = record_checkout_session(session['id'])
+            if record_result.get('success'):
+                cursor.execute("""
+                    UPDATE payments.stripe_webhook_events
+                    SET processed = TRUE, processed_at = NOW(), related_transaction_id = %s
+                    WHERE event_id = %s
+                """, (record_result.get('transaction_id'), event['id']))
+            else:
+                cursor.execute("""
+                    UPDATE payments.stripe_webhook_events
+                    SET processed = FALSE, error_message = %s
+                    WHERE event_id = %s
+                """, (record_result.get('message'), event['id']))
+            conn.commit()
         
         return {'success': True, 'event_id': event['id']}
         
     except Exception as e:
         print(f"Webhook error: {e}")
+        try:
+            if conn and cursor and event:
+                cursor.execute("""
+                    UPDATE payments.stripe_webhook_events
+                    SET processed = FALSE, error_message = %s
+                    WHERE event_id = %s
+                """, (str(e), event.get('id')))
+                conn.commit()
+        except Exception:
+            pass
         return {'success': False, 'message': str(e)}
+    finally:
+        if cursor:
+            cursor.close()
+        if conn:
+            conn.close()
 
+
+def record_checkout_session(session_id: str) -> Dict:
+    """
+    Retrieve Stripe Checkout session and record transaction/subscription.
+    """
+    conn = None
+    cursor = None
+    try:
+        session = stripe.checkout.Session.retrieve(
+            session_id,
+            expand=['payment_intent', 'subscription', 'customer_details']
+        )
+
+        user_id = session.client_reference_id or (session.metadata or {}).get('user_id')
+        plan_key = (session.metadata or {}).get('plan_key')
+        if not user_id or not plan_key:
+            return {'success': False, 'message': 'Missing user_id or plan_key in session metadata'}
+
+        if session.payment_status not in ['paid', 'no_payment_required']:
+            return {'success': False, 'message': f"Payment not completed. Status: {session.payment_status}"}
+
+        payment_intent_id = session.payment_intent.id if hasattr(session.payment_intent, 'id') else session.payment_intent
+        amount_cents = session.amount_total or 0
+        currency = (session.currency or 'usd').upper()
+
+        conn = _get_conn()
+        cursor = conn.cursor(cursor_factory=RealDictCursor)
+        cursor.execute("""
+            SELECT duration_days
+            FROM payments.plans
+            WHERE plan_key = %s
+        """, (plan_key,))
+        plan = cursor.fetchone()
+
+        subscription_id = None
+        if session.subscription:
+            stripe_sub_id = session.subscription.id if hasattr(session.subscription, 'id') else session.subscription
+            start_at = datetime.now()
+            end_at = None
+            if plan and plan.get('duration_days'):
+                end_at = start_at + timedelta(days=plan['duration_days'])
+
+            cursor.execute("""
+                INSERT INTO payments.subscriptions
+                (user_id, plan_key, status, start_at, end_at, provider, provider_ref, auto_renew)
+                VALUES (%s, %s, 'active', %s, %s, 'stripe', %s, FALSE)
+                ON CONFLICT (user_id)
+                WHERE (status = 'active')
+                DO UPDATE SET
+                    plan_key = EXCLUDED.plan_key,
+                    status = EXCLUDED.status,
+                    start_at = EXCLUDED.start_at,
+                    end_at = EXCLUDED.end_at,
+                    provider = EXCLUDED.provider,
+                    provider_ref = EXCLUDED.provider_ref,
+                    updated_at = NOW()
+                RETURNING subscription_id
+            """, (int(user_id), plan_key, start_at, end_at, stripe_sub_id))
+            subscription_id = cursor.fetchone()['subscription_id']
+
+        card_brand = None
+        card_last4 = None
+        receipt_url = None
+        stripe_charge_id = None
+        if payment_intent_id:
+            try:
+                pi = stripe.PaymentIntent.retrieve(payment_intent_id, expand=['charges'])
+                if pi.charges and pi.charges.data:
+                    charge = pi.charges.data[0]
+                    stripe_charge_id = charge.id
+                    receipt_url = charge.receipt_url
+                    if charge.payment_method_details and charge.payment_method_details.card:
+                        card = charge.payment_method_details.card
+                        card_brand = card.brand
+                        card_last4 = card.last4
+            except Exception:
+                pass
+
+        cursor.execute("""
+            INSERT INTO payments.stripe_transactions
+            (user_id, subscription_id, plan_key, stripe_payment_intent_id, stripe_charge_id,
+             amount_cents, currency, status, payment_method_type, card_brand, card_last4, receipt_url, paid_at, created_at, updated_at)
+            VALUES (%s, %s, %s, %s, %s, %s, %s, 'succeeded', 'card', %s, %s, %s, NOW(), NOW(), NOW())
+            ON CONFLICT (stripe_payment_intent_id) DO UPDATE SET
+                status = 'succeeded',
+                stripe_charge_id = EXCLUDED.stripe_charge_id,
+                receipt_url = EXCLUDED.receipt_url,
+                paid_at = NOW(),
+                updated_at = NOW()
+            RETURNING id
+        """, (
+            int(user_id),
+            subscription_id,
+            plan_key,
+            payment_intent_id,
+            stripe_charge_id,
+            int(amount_cents),
+            currency,
+            card_brand,
+            card_last4,
+            receipt_url
+        ))
+
+        tx_id = cursor.fetchone()['id']
+        conn.commit()
+
+        return {
+            'success': True,
+            'session_id': session.id,
+            'transaction_id': tx_id,
+            'subscription_id': subscription_id,
+            'amount': amount_cents,
+            'currency': currency,
+            'plan_name': plan_key
+        }
+
+    except Exception as e:
+        print(f"Error recording checkout session: {e}")
+        return {'success': False, 'message': str(e)}
+    finally:
+        if cursor:
+            cursor.close()
+        if conn:
+            conn.close()
 
 # ============================================================================
 # 订阅取消

@@ -1,8 +1,9 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { motion } from 'framer-motion';
 import { FaCheck, FaTimes, FaBitcoin, FaCrown, FaRocket, FaBuilding, FaTag, FaInfoCircle } from 'react-icons/fa';
 import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
+import { getApiBaseUrl, joinUrl } from '../services/apiBaseUrl';
 
 const Pricing = () => {
   const [planType, setPlanType] = useState('personal'); // 'personal' or 'business'
@@ -28,6 +29,18 @@ const Pricing = () => {
       setCodeValidated(false);
       setCodeMessage('Invalid influencer code. Please check and try again.');
     }
+  };
+
+  const formatPriceFromCents = (cents) => {
+    if (cents === null || cents === undefined) return null;
+    return `$${(cents / 100).toFixed(2)}`;
+  };
+
+  const formatYearlyPriceFromCents = (cents) => {
+    if (cents === null || cents === undefined) return null;
+    const dollars = cents / 100;
+    const whole = Number.isInteger(dollars) ? dollars.toFixed(0) : dollars.toFixed(2);
+    return `$${whole}`;
   };
 
   // Personal Plans: Free & Basic
@@ -84,7 +97,8 @@ const Pricing = () => {
       name: 'Premium',
       price: '$49.99',
       period: 'USD / month',
-      yearlyPrice: null,
+      yearlyPrice: '$375',
+      yearlyPeriod: '/ year',
       description: 'Advanced features for power users',
       icon: <FaCrown />,
       features: [
@@ -96,10 +110,10 @@ const Pricing = () => {
         'API access',
         'Custom integrations'
       ],
-      buttonText: 'Coming Soon',
-      buttonVariant: 'disabled',
+      buttonText: 'Get Premium',
+      buttonVariant: 'primary',
       isCurrentPlan: false,
-      disabled: true
+      disabled: false
     },
     {
       id: 'enterprise',
@@ -121,12 +135,70 @@ const Pricing = () => {
       buttonText: 'Contact Sales',
       buttonVariant: 'primary',
       isCurrentPlan: false,
-      disabled: true,
+      disabled: false,
       recommended: true
     }
   ];
 
-  const currentPlans = planType === 'personal' ? personalPlans : businessPlans;
+  const [planDetails, setPlanDetails] = useState({
+    personal: personalPlans,
+    business: businessPlans
+  });
+
+  const currentPlans = planType === 'personal' ? planDetails.personal : planDetails.business;
+
+  useEffect(() => {
+    let cancelled = false;
+    const loadPlans = async () => {
+      try {
+        const apiBaseUrl = getApiBaseUrl();
+        const response = await fetch(joinUrl(apiBaseUrl, '/v1/plans'));
+        if (!response.ok) throw new Error('Failed to load plans');
+        const data = await response.json();
+        if (!data?.success || !Array.isArray(data.plans)) {
+          throw new Error('Invalid plans response');
+        }
+
+        const updates = {
+          personal: [...personalPlans],
+          business: [...businessPlans]
+        };
+
+        const planMap = data.plans.reduce((acc, plan) => {
+          acc[plan.plan_key] = plan;
+          return acc;
+        }, {});
+
+        const applyPricing = (plans) =>
+          plans.map((plan) => {
+            if (plan.id === 'free') return plan;
+
+            const monthlyKey = `${plan.id}_monthly`;
+            const yearlyKey = `${plan.id}_yearly`;
+            const monthlyPlan = planMap[monthlyKey];
+            const yearlyPlan = planMap[yearlyKey];
+
+            return {
+              ...plan,
+              price: monthlyPlan ? formatPriceFromCents(monthlyPlan.price_cents) : plan.price,
+              yearlyPrice: yearlyPlan ? formatYearlyPriceFromCents(yearlyPlan.price_cents) : plan.yearlyPrice
+            };
+          });
+
+        updates.personal = applyPricing(updates.personal);
+        updates.business = applyPricing(updates.business);
+
+        if (!cancelled) setPlanDetails(updates);
+      } catch (err) {
+        console.error('Failed to load plan pricing:', err);
+      }
+    };
+
+    loadPlans();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   const handlePlanSelect = (planId) => {
     console.log('handlePlanSelect called with:', planId);
@@ -139,9 +211,9 @@ const Pricing = () => {
       } else {
         navigate('/signup');
       }
-    } else if (planId === 'basic') {
+    } else if (planId === 'basic' || planId === 'premium') {
       // Basic 套餐：未登录去注册（带套餐信息），已登录直接去 Checkout
-      console.log('Basic plan selected, user is:', user ? 'logged in' : 'not logged in');
+      console.log('Paid plan selected, user is:', user ? 'logged in' : 'not logged in');
       if (user) {
         console.log('Navigating to checkout...');
         navigate('/checkout', { 

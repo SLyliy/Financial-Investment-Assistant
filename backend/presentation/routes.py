@@ -12,6 +12,7 @@ All routes are organized by tags for better API documentation.
 
 from fastapi import APIRouter, HTTPException, Depends, Response, Request, Query, Path,Header # type: ignore
 from database.scripts import user_auth, user_preference, data_request  # type: ignore
+from application.services import otp_service
 from . import models
 from dotenv import load_dotenv  # type: ignore
 import os
@@ -28,6 +29,10 @@ from datetime import datetime, timedelta
 router = APIRouter()
 security = HTTPBearer()
 stripe.api_key = os.getenv('STRIPE_SECRET_KEY')
+# OTP IdP token settings
+OTP_IDP_SECRET = os.getenv("OTP_IDP_SECRET", os.getenv("SECRET_KEY", ""))
+OTP_IDP_ISSUER = os.getenv("OTP_IDP_ISSUER", "safeguard-otp")
+OTP_IDP_AUDIENCE = os.getenv("OTP_IDP_AUDIENCE", "safeguard-app")
 # 创建从 Bearer Token 获取用户的函数
 async def get_current_user_from_bearer(
     credentials: HTTPAuthorizationCredentials = Depends(security)
@@ -103,6 +108,11 @@ async def register(user_data: models.UserRegisterRequest, response: Response):
     try:
         # Debug: Print received data for troubleshooting
         print(f"Received registration data: {user_data}")
+        request_email = user_data.email
+
+        # Require verified email (OTP) before creating account
+        if not otp_service.is_verified(user_data.email):
+            raise HTTPException(status_code=400, detail="Email not verified. Please verify OTP before registering.")
 
         # Attempt to create new user account
         result = user_auth.user_signup(
@@ -141,18 +151,18 @@ async def register(user_data: models.UserRegisterRequest, response: Response):
                     user_type=user_data.get("user_type", "normal"),
                     influencer_code=user_data.get("influencer_code"),
                 )
-
-                return {
-                    "success": True,
-                    "message": result["message"],
-                    "access_token": result["access_token"],
-                    "user": user_response,
-                }
             else:
                 raise HTTPException(
                     status_code=500,
                     detail="Failed to get user details after registration",
                 )
+            otp_service.clear_verified(request_email)
+            return {
+                "success": True,
+                "message": result["message"],
+                "access_token": result["access_token"],
+                "user": user_response,
+            }
         else:
             raise HTTPException(status_code=400, detail=result["message"])
 
@@ -243,6 +253,163 @@ async def login(user_data: models.UserLoginRequest, response: Response):
         raise
     except Exception as e:
         print(f"Login error: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@router.post("/otp/send", tags=["Users"])
+async def send_otp(request_data: models.OtpSendRequest):
+    """
+    Send OTP to user's email (IdP step).
+    """
+    try:
+        user = user_auth.get_user_by_email(request_data.email)
+        if not user:
+            raise HTTPException(status_code=404, detail="Email not registered")
+
+        result = otp_service.send_otp(request_data.email)
+        if not result.get("success"):
+            raise HTTPException(status_code=400, detail=result.get("message", "Failed to send OTP"))
+        return {"success": True, "message": result.get("message", "OTP sent")}
+    except HTTPException:
+        raise
+    except Exception as e:
+        print(f"OTP send error: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+def _derive_user_id(email: str) -> int:
+    import hashlib
+    digest = hashlib.sha256(email.lower().encode("utf-8")).hexdigest()
+    return int(digest[:8], 16)
+
+
+@router.post("/otp/send-signup", tags=["Users"])
+async def send_signup_otp(request_data: models.OtpSendRequest):
+    """
+    Send OTP for signup (email must not already be registered).
+    """
+    try:
+        user = user_auth.get_user_by_email(request_data.email)
+        if user:
+            raise HTTPException(status_code=409, detail="Email already registered")
+
+        result = otp_service.send_otp(request_data.email)
+        if not result.get("success"):
+            raise HTTPException(status_code=400, detail=result.get("message", "Failed to send OTP"))
+        return {"success": True, "message": result.get("message", "OTP sent")}
+    except HTTPException:
+        raise
+    except Exception as e:
+        print(f"OTP send signup error: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@router.post("/otp/verify-signup", tags=["Users"])
+async def verify_signup_otp(request_data: models.OtpVerifyRequest):
+    """
+    Verify OTP for signup and mark email as verified.
+    """
+    try:
+        result = otp_service.verify_otp(request_data.email, request_data.code)
+        if not result.get("success"):
+            raise HTTPException(status_code=400, detail=result.get("message", "Invalid code"))
+        otp_service.mark_verified(request_data.email)
+        return {"success": True, "message": "Email verified"}
+    except HTTPException:
+        raise
+    except Exception as e:
+        print(f"OTP verify signup error: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@router.post("/otp/verify", tags=["Users"])
+async def verify_otp(request_data: models.OtpVerifyRequest):
+    """
+    Verify OTP and return IdP token.
+    """
+    try:
+        result = otp_service.verify_otp(request_data.email, request_data.code)
+        if not result.get("success"):
+            raise HTTPException(status_code=400, detail=result.get("message", "Invalid code"))
+
+        email = request_data.email
+        user = user_auth.get_user_by_email(email)
+        if not user:
+            raise HTTPException(status_code=404, detail="Email not registered")
+        username = user.get("username") or (email.split("@")[0] if email else "user")
+        user_id = user.get("user_id")
+
+        payload = {
+            "sub": str(user_id),
+            "email": email,
+            "username": username,
+            "iss": OTP_IDP_ISSUER,
+            "aud": OTP_IDP_AUDIENCE,
+        }
+
+        idp_token = jwt.encode(payload, OTP_IDP_SECRET, algorithm=os.getenv("ALGORITHM", "HS256"))
+
+        return {"success": True, "message": "OTP verified", "idp_token": idp_token}
+    except HTTPException:
+        raise
+    except Exception as e:
+        print(f"OTP verify error: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@router.post("/otp/exchange", tags=["Users"], response_model=models.OtpExchangeResponse)
+async def exchange_otp_token(request_data: models.OtpExchangeRequest, response: Response):
+    """
+    Exchange IdP token for app JWT and set session cookie.
+    """
+    try:
+        payload = jwt.decode(
+            request_data.idp_token,
+            OTP_IDP_SECRET,
+            algorithms=[os.getenv("ALGORITHM", "HS256")],
+            audience=OTP_IDP_AUDIENCE,
+            issuer=OTP_IDP_ISSUER,
+        )
+
+        email = payload.get("email")
+        user = user_auth.get_user_by_email(email)
+        if not user:
+            raise HTTPException(status_code=404, detail="Email not registered")
+
+        username = user.get("username")
+        user_id = user.get("user_id")
+
+        access_token = user_auth.create_access_token(
+            data={"sub": str(user_id), "email": email, "username": username}
+        )
+
+        response.set_cookie(
+            key="access_token",
+            value=access_token,
+            httponly=True,
+            secure=False,
+            samesite="lax",
+            max_age=1800,
+        )
+
+        user_response = models.UserResponse(
+            user_id=int(user_id),
+            username=username,
+            email=email,
+            full_name=user.get("full_name"),
+            is_active=user.get("is_active", True),
+        )
+
+        return {
+            "success": True,
+            "message": "OTP login successful.",
+            "access_token": access_token,
+            "user": user_response,
+        }
+    except HTTPException:
+        raise
+    except Exception as e:
+        print(f"OTP exchange error: {e}")
         raise HTTPException(status_code=500, detail=str(e))
 
 
@@ -359,10 +526,8 @@ async def update_user_preference(
         # Convert preference data to JSON string for storage
         selected_preference = json.dumps(preference_data.dict())
 
-        # Extract access token from request cookies
-        access_token = request.cookies.get("access_token")
-        if not access_token:
-            raise HTTPException(status_code=401, detail="No access token found")
+        # Extract access token from Authorization header or cookies
+        access_token = user_auth.get_access_token_from_request(request)
 
         # Update user preferences in the database
         result = user_preference.update_user_preference(
@@ -415,10 +580,8 @@ async def get_user_preference(
         if current_user["username"] != username:
             raise HTTPException(status_code=403, detail="Forbidden: username mismatch")
 
-        # Extract access token from request cookies
-        access_token = request.cookies.get("access_token")
-        if not access_token:
-            raise HTTPException(status_code=401, detail="No access token found")
+        # Extract access token from Authorization header or cookies
+        access_token = user_auth.get_access_token_from_request(request)
 
         # Retrieve user preferences from the database
         result = user_preference.get_user_preferences(access_token)
@@ -461,10 +624,8 @@ async def get_user_preference_assets(
         if current_user["username"] != username:
             raise HTTPException(status_code=403, detail="Forbidden: username mismatch")
 
-        # Extract access token from request cookies
-        access_token = request.cookies.get("access_token")
-        if not access_token:
-            raise HTTPException(status_code=401, detail="No access token found")
+        # Extract access token from Authorization header or cookies
+        access_token = user_auth.get_access_token_from_request(request)
 
         # Get user ID from token
         user_id = user_auth.get_user_id_from_token(access_token)
@@ -529,9 +690,7 @@ async def upsert_dashboard_preference(
         if current_user["username"] != username:
             raise HTTPException(status_code=403, detail="Forbidden: username mismatch")
 
-        access_token = request.cookies.get("access_token")
-        if not access_token:
-            raise HTTPException(status_code=401, detail="No access token found")
+        access_token = user_auth.get_access_token_from_request(request)
 
         result = user_preference.upsert_dashboard_preference(
             access_token=access_token,
@@ -565,9 +724,7 @@ async def get_dashboard_preference(
         if current_user["username"] != username:
             raise HTTPException(status_code=403, detail="Forbidden: username mismatch")
 
-        access_token = request.cookies.get("access_token")
-        if not access_token:
-            raise HTTPException(status_code=401, detail="No access token found")
+        access_token = user_auth.get_access_token_from_request(request)
 
         result = user_preference.get_dashboard_preference(access_token)
         if not result["success"]:
@@ -978,6 +1135,27 @@ async def get_checkout_session(
     
     except Exception as e:
         print(f"Error in /stripe/checkout-session endpoint: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@router.get("/stripe/verify-session/{session_id}", tags=["Payments"])
+async def verify_checkout_session(
+    session_id: str,
+    current_user: dict = Depends(get_current_user_from_bearer)  # ????? Bearer
+):
+    """
+    Verify Stripe Checkout session and write transaction/subscription to DB.
+    """
+    try:
+        from database.scripts import payment_operations
+        result = payment_operations.record_checkout_session(session_id)
+        if result.get("success"):
+            return result
+        raise HTTPException(status_code=400, detail=result.get("message", "Failed to verify session"))
+    except HTTPException:
+        raise
+    except Exception as e:
+        print(f"Error in /stripe/verify-session endpoint: {e}")
         raise HTTPException(status_code=500, detail=str(e))
 
 

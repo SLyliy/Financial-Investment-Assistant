@@ -1,25 +1,33 @@
 import React, { useEffect, useState } from 'react';
-import { useNavigate, useSearchParams } from 'react-router-dom';
+import { useNavigate, useSearchParams, useLocation } from 'react-router-dom';
 import { FaCheckCircle, FaArrowRight, FaReceipt } from 'react-icons/fa';
 import { motion } from 'framer-motion';
 import { getApiBaseUrl, joinUrl } from '../services/apiBaseUrl';
 
 const PaymentSuccess = () => {
   const navigate = useNavigate();
+  const location = useLocation();
   const [searchParams] = useSearchParams();
   const [loading, setLoading] = useState(true);
   const [sessionData, setSessionData] = useState(null);
+  const [paymentIntentId, setPaymentIntentId] = useState(null);
 
   useEffect(() => {
     const sessionId = searchParams.get('session_id');
-    
+    const stateIntentId = location.state?.paymentIntentId || null;
+
+    if (stateIntentId) {
+      setPaymentIntentId(stateIntentId);
+      setLoading(false);
+      return;
+    }
+
     if (sessionId) {
-      // 验证支付会话
       verifyPaymentSession(sessionId);
     } else {
       setLoading(false);
     }
-  }, [searchParams]);
+  }, [searchParams, location.state]);
 
   const verifyPaymentSession = async (sessionId) => {
     try {
@@ -53,6 +61,8 @@ const PaymentSuccess = () => {
     }
   };
 
+  const hasDetails = Boolean(sessionData || paymentIntentId);
+
   return (
     <div className="min-h-screen bg-gradient-to-br from-green-50 via-emerald-50 to-teal-50 flex items-center justify-center p-4">
       <motion.div
@@ -69,7 +79,6 @@ const PaymentSuccess = () => {
           </div>
         ) : (
           <>
-            {/* Header with gradient */}
             <div className="bg-gradient-to-r from-green-500 to-emerald-600 p-8 text-center">
               <motion.div
                 initial={{ scale: 0 }}
@@ -86,14 +95,12 @@ const PaymentSuccess = () => {
               </p>
             </div>
 
-            {/* Content */}
             <div className="p-8">
               <p className="text-gray-600 text-center mb-6">
                 Thank you for your purchase! Your subscription has been activated successfully.
               </p>
 
-              {/* Order Details */}
-              {sessionData && (
+              {hasDetails && (
                 <motion.div
                   initial={{ opacity: 0, y: 10 }}
                   animate={{ opacity: 1, y: 0 }}
@@ -105,29 +112,41 @@ const PaymentSuccess = () => {
                     <h3 className="font-semibold text-gray-700">Order Details</h3>
                   </div>
                   <div className="space-y-3">
-                    <div className="flex justify-between items-center">
-                      <span className="text-gray-600">Plan:</span>
-                      <span className="font-semibold text-gray-900">
-                        {sessionData.plan_name || 'Premium Plan'}
-                      </span>
-                    </div>
-                    <div className="flex justify-between items-center">
-                      <span className="text-gray-600">Amount:</span>
-                      <span className="font-semibold text-gray-900">
-                        ${(sessionData.amount / 100).toFixed(2)} USD
-                      </span>
-                    </div>
+                    {sessionData?.plan_name && (
+                      <div className="flex justify-between items-center">
+                        <span className="text-gray-600">Plan:</span>
+                        <span className="font-semibold text-gray-900">
+                          {sessionData.plan_name}
+                        </span>
+                      </div>
+                    )}
+                    {sessionData?.amount && (
+                      <div className="flex justify-between items-center">
+                        <span className="text-gray-600">Amount:</span>
+                        <span className="font-semibold text-gray-900">
+                          ${(sessionData.amount / 100).toFixed(2)} USD
+                        </span>
+                      </div>
+                    )}
                     <div className="flex justify-between items-center">
                       <span className="text-gray-600">Date:</span>
                       <span className="font-semibold text-gray-900">
                         {new Date().toLocaleDateString()}
                       </span>
                     </div>
-                    {sessionData.subscription_id && (
+                    {paymentIntentId && (
+                      <div className="flex justify-between items-center pt-3 border-t border-gray-200">
+                        <span className="text-gray-600">Payment Intent:</span>
+                        <span className="font-mono text-xs text-gray-900">
+                          {String(paymentIntentId).substring(0, 20)}...
+                        </span>
+                      </div>
+                    )}
+                    {sessionData?.subscription_id && (
                       <div className="flex justify-between items-center pt-3 border-t border-gray-200">
                         <span className="text-gray-600">Subscription ID:</span>
                         <span className="font-mono text-xs text-gray-900">
-                          {sessionData.subscription_id.substring(0, 20)}...
+                          {String(sessionData.subscription_id).substring(0, 20)}...
                         </span>
                       </div>
                     )}
@@ -135,7 +154,6 @@ const PaymentSuccess = () => {
                 </motion.div>
               )}
 
-              {/* Action Buttons */}
               <div className="space-y-3">
                 <motion.button
                   whileHover={{ scale: 1.02 }}
@@ -157,10 +175,9 @@ const PaymentSuccess = () => {
                 </motion.button>
               </div>
 
-              {/* Confirmation Note */}
               <div className="mt-6 p-4 bg-blue-50 border border-blue-200 rounded-lg">
                 <p className="text-xs text-blue-800 text-center">
-                  📧 A confirmation email has been sent to your registered email address.
+                  ?? A confirmation email has been sent to your registered email address.
                 </p>
               </div>
             </div>

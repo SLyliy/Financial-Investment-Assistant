@@ -79,6 +79,17 @@ def run_schema(conn):
         return
     if _schema_exists(conn):
         print("Schema already exists.")
+        update_path = schema_dir / "update_payment_plans.sql"
+        if update_path.exists():
+            print("Updating payment plan pricing...")
+            with conn.cursor() as cur:
+                try:
+                    _run_sql(cur, _read_file(update_path), update_path.name)
+                    conn.commit()
+                    print("Payment plan pricing updated.")
+                except Exception as e:
+                    conn.rollback()
+                    print(f"Error updating payment plans:\n{e}")
         return
     _ensure_extensions(conn)
 # Prepare the list of SQL files to run. Done manually so that order of execution is preserved
