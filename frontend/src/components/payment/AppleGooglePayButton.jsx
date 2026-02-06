@@ -3,10 +3,7 @@ import { FaApple } from 'react-icons/fa';
 import { SiGooglepay } from 'react-icons/si';
 import { paymentService } from '../../services/paymentService';
 
-/**
- * Apple Pay / Google Pay 快速支付按钮
- * ✅ 支持测试模式：在不支持的设备上也显示按钮（但点击时显示提示）
- */
+
 const AppleGooglePayButton = ({
   amount,
   currency = 'usd',
@@ -20,7 +17,7 @@ const AppleGooglePayButton = ({
   const [paymentRequest, setPaymentRequest] = useState(null);
   const [canMakePayment, setCanMakePayment] = useState(null);
   const [isProcessing, setIsProcessing] = useState(false);
-  const [isReallySupported, setIsReallySupported] = useState(false); // ✅ 新增：真实支持状态
+  const [isReallySupported, setIsReallySupported] = useState(false); 
 
   useEffect(() => {
     console.log('🔍 AppleGooglePayButton useEffect', {
@@ -63,16 +60,16 @@ const AppleGooglePayButton = ({
           });
           setCanMakePayment(result);
           setPaymentRequest(pr);
-          setIsReallySupported(true); // ✅ 设备真正支持
+          setIsReallySupported(true);
         } else if (forceShow) {
-          // ✅ 测试模式：即使设备不支持，也显示按钮
+          
           console.log('🧪 Force show mode: displaying buttons for testing');
           setCanMakePayment({
             applePay: true,
             googlePay: true,
           });
-          setPaymentRequest(null); // ✅ 注意：不设置真实的 paymentRequest
-          setIsReallySupported(false); // ✅ 标记为测试模式
+          setPaymentRequest(null);
+          setIsReallySupported(false); 
         } else {
           console.warn('❌ Apple Pay / Google Pay not available on this domain/device');
           setCanMakePayment(null);
@@ -94,7 +91,7 @@ const AppleGooglePayButton = ({
         }
       });
 
-      // ✅ 监听支付事件（仅在真实支持时）
+     
       if (pr) {
         pr.on('paymentmethod', async (ev) => {
           try {
@@ -168,7 +165,7 @@ const AppleGooglePayButton = ({
     isReallySupported 
   });
 
-  // ✅ 改进的按钮点击处理
+
   const handlePaymentClick = (method) => {
   if (!isReallySupported) {
     const message = `
@@ -198,13 +195,13 @@ This button is displayed for UI testing purposes only.
   }
 
   console.log(`🍎 ${method} button clicked - showing payment sheet`);
-  // ✅ 修复：不依赖 show() 的返回值，使用事件监听处理结果
+ 
   paymentRequest.show();
 };
 
   return (
     <div className="space-y-3">
-      {/* Apple Pay 按钮 */}
+      {/* Apple Pay buttom */}
       {isApplePay && (
         <button
           type="button"
@@ -230,7 +227,7 @@ This button is displayed for UI testing purposes only.
         </button>
       )}
 
-      {/* Google Pay 按钮 */}
+      {/* Google Pay buttom */}
       {isGooglePay && (
         <button
           type="button"

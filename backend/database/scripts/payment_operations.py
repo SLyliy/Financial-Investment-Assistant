@@ -14,13 +14,13 @@ from application.services.paypal_service import PaypalService
 
 load_dotenv()
 
-# 初始化 Stripe
+# Initialize Stripe
 stripe.api_key = os.getenv("STRIPE_SECRET_KEY")
 STRIPE_WEBHOOK_SECRET = os.getenv("STRIPE_WEBHOOK_SECRET")
 
 
 def _get_conn():
-    """获取数据库连接"""
+    """Get database connection"""
     return psycopg2.connect(os.getenv("DATABASE_URL"))
 
 
@@ -30,10 +30,10 @@ def _get_conn():
 
 def get_available_plans() -> Dict:
     """
-    获取所有可用套餐
+       Get all available plans
     
     Returns:
-        dict: 包含套餐列表的响应
+        dict: Response containing plan list
     """
     conn = None
     cursor = None
@@ -69,7 +69,7 @@ def get_available_plans() -> Dict:
         
         plans = cursor.fetchall()
         
-        # 格式化响应
+         # Format response
         formatted_plans = []
         for plan in plans:
             formatted_plans.append({
@@ -117,17 +117,17 @@ def create_stripe_checkout_session(
     customer_email: Optional[str] = None
 ) -> Dict:
     """
-    创建 Stripe Checkout 会话
+  Create Stripe Checkout session
     
     Args:
-        user_id: 用户 ID
-        plan_key: 套餐标识
-        success_url: 支付成功 URL
-        cancel_url: 支付取消 URL
-        customer_email: 客户邮箱
+        user_id: User ID
+        plan_key: Plan identifier
+        success_url: Payment success URL
+        cancel_url: Payment cancellation URL
+        customer_email: Customer email
     
     Returns:
-        dict: 包含 checkout_url 的响应
+        dict: Response containing checkout_url
     """
     conn = None
     cursor = None
@@ -135,7 +135,7 @@ def create_stripe_checkout_session(
         conn = _get_conn()
         cursor = conn.cursor(cursor_factory=RealDictCursor)
         
-        # 1. 查询套餐信息
+       # 1. Query plan information
         cursor.execute("""
             SELECT plan_key, tier, price_cents, currency, billing_cycle
             FROM payments.plans
@@ -214,7 +214,7 @@ def create_paypal_order(
         conn = _get_conn()
         cursor = conn.cursor(cursor_factory=RealDictCursor)
         
-        # 1. 查询套餐信息
+       # 1. Query plan information
         cursor.execute("""
             SELECT plan_key, price_cents, currency
             FROM payments.plans
@@ -225,14 +225,14 @@ def create_paypal_order(
         if not plan:
             return {'success': False, 'message': f'Plan {plan_key} not found'}
             
-        # 2. 调用 PayPal Service 创建订单
+          # 2. Call PayPal Service to create order
         service = PaypalService()
         amount = f"{plan['price_cents'] / 100:.2f}"
         currency = plan['currency'].upper()
         
         order = service.create_order(amount, currency)
         
-        # 获取 approve 链接
+          # Get approval link
         approval_url = next((link['href'] for link in order['links'] if link['rel'] == 'approve'), None)
         
         return {
@@ -251,7 +251,13 @@ def create_paypal_order(
 
 def capture_paypal_order(order_id: str) -> Dict:
     """
-    捕获 PayPal 订单
+     Capture PayPal order
+    
+    Args:
+        order_id: PayPal order ID
+    
+    Returns:
+        dict: Capture result
     """
     try:
         service = PaypalService()
@@ -274,13 +280,13 @@ def capture_paypal_order(order_id: str) -> Dict:
 
 def get_checkout_session_details(session_id: str) -> Dict:
     """
-    获取 Checkout Session 详情
+     Get Checkout Session details
     
     Args:
         session_id: Stripe Session ID
     
     Returns:
-        dict: Session 详情
+        dict: Session details
     """
     try:
         session = stripe.checkout.Session.retrieve(
@@ -303,7 +309,7 @@ def get_checkout_session_details(session_id: str) -> Dict:
 
 
 # ============================================================================
-# 用户订阅查询
+# User Subscription Query
 # ============================================================================
 
 def get_user_active_subscription(user_id: int) -> Dict:
@@ -357,7 +363,7 @@ def get_user_active_subscription(user_id: int) -> Dict:
                 'message': 'No active subscription'
             }
         
-        # 计算剩余天数
+        # Calculate remaining days
         days_remaining = None
         if subscription['end_at']:
             days_remaining = (subscription['end_at'] - datetime.now()).days
@@ -395,7 +401,7 @@ def get_user_active_subscription(user_id: int) -> Dict:
 
 
 # ============================================================================
-# 交易记录查询
+# Transaction Record Query
 # ============================================================================
 
 def get_user_transactions(
@@ -420,7 +426,7 @@ def get_user_transactions(
         conn = _get_conn()
         cursor = conn.cursor(cursor_factory=RealDictCursor)
         
-        # ✅ 使用新表 payments.stripe_transactions
+        # Using new table payments.stripe_transactions
         query = """
             SELECT 
                 id,
@@ -452,11 +458,11 @@ def get_user_transactions(
         cursor.execute(query, tuple(params))
         transactions = cursor.fetchall()
         
-        # 格式化响应
+        # Format response
         formatted_transactions = []
         for tx in transactions:
             formatted_transactions.append({
-                'transaction_id': tx['id'],  # ✅ 新表主键是 id
+                'transaction_id': tx['id'],  # New table primary key is id
                 'user_id': tx['user_id'],
                 'plan_key': tx['plan_key'],
                 'amount_cents': tx['amount_cents'],
@@ -489,7 +495,7 @@ def get_user_transactions(
             conn.close()
 
 # ============================================================================
-# 订阅限制检查
+# Subscription Limit Check
 # ============================================================================
 
 def check_user_subscription_limit(user_id: int, limit_type: str) -> Dict:
@@ -523,7 +529,7 @@ def check_user_subscription_limit(user_id: int, limit_type: str) -> Dict:
     else:
         return {'success': False, 'message': 'Invalid limit_type'}
     
-    # -1 表示无限制
+    # -1 indicates unlimited
     if limit == -1:
         return {
             'success': True,
@@ -533,9 +539,9 @@ def check_user_subscription_limit(user_id: int, limit_type: str) -> Dict:
             'message': 'Unlimited'
         }
     
-    # TODO: 实际应查询用户本月使用次数
-    # 这里简化处理
-    used_count = 0  # 应从数据库查询
+   # TODO: Should query user's monthly usage count
+    # Simplified handling here
+    used_count = 0  # Should be queried from database
     remaining = max(0, limit - used_count)
     
     return {
@@ -548,7 +554,7 @@ def check_user_subscription_limit(user_id: int, limit_type: str) -> Dict:
 
 
 # ============================================================================
-# Webhook 处理（简化版）
+# Webhook Processing (Simplified Version)
 # ============================================================================
 
 def handle_stripe_webhook(payload: bytes, signature: str) -> Dict:
@@ -566,7 +572,7 @@ def handle_stripe_webhook(payload: bytes, signature: str) -> Dict:
     cursor = None
     event = None
     try:
-        # ??????
+        # Verify signature
         event = stripe.Webhook.construct_event(
             payload, signature, STRIPE_WEBHOOK_SECRET
         )
@@ -752,19 +758,19 @@ def record_checkout_session(session_id: str) -> Dict:
             conn.close()
 
 # ============================================================================
-# 订阅取消
+# Subscription Cancellation
 # ============================================================================
 
 def cancel_user_subscription(user_id: int, cancel_at_period_end: bool = True) -> Dict:
     """
-    取消用户订阅
+      Cancel user subscription
     
     Args:
-        user_id: 用户 ID
-        cancel_at_period_end: 是否在周期结束时取消
+        user_id: User ID
+        cancel_at_period_end: Whether to cancel at period end
     
     Returns:
-        dict: 取消结果
+        dict: Cancellation result
     """
     conn = None
     cursor = None
@@ -772,7 +778,7 @@ def cancel_user_subscription(user_id: int, cancel_at_period_end: bool = True) ->
         conn = _get_conn()
         cursor = conn.cursor(cursor_factory=RealDictCursor)
         
-        # 查询用户当前订阅
+        # Query user's current subscription
         cursor.execute("""
             SELECT subscription_id, provider, provider_ref
             FROM payments.subscriptions
@@ -787,13 +793,13 @@ def cancel_user_subscription(user_id: int, cancel_at_period_end: bool = True) ->
             return {'success': False, 'message': 'No active subscription found'}
         
         if subscription['provider'] == 'stripe' and subscription['provider_ref']:
-            # 调用 Stripe API 取消订阅
+            # Call Stripe API to cancel subscription
             stripe.Subscription.modify(
                 subscription['provider_ref'],
                 cancel_at_period_end=cancel_at_period_end
             )
         
-        # 更新数据库
+        # Update database
         if cancel_at_period_end:
             cursor.execute("""
                 UPDATE payments.subscriptions

@@ -969,22 +969,22 @@ async def get_forecast(
 
 # ============================================================================
 # ============================================================================
-# Stripe 支付相关路由（在文件末尾添加）
+# Stripe payment related routes (added at the end of file)
 # ============================================================================
 
-# 导入支付相关的数据库操作脚本
+# Import payment related database operation scripts
 from database.scripts import payment_operations  # type: ignore
 
 @router.get("/plans", tags=["Payments"])
 async def get_plans():
     """
-    获取所有可用的订阅套餐
+    Get all available subscription plans
     """
     try:
         import psycopg2
         from psycopg2.extras import RealDictCursor
         
-        # 直接连接数据库
+            # Connect to database directly
         conn = psycopg2.connect(os.getenv("DATABASE_URL"))
         cursor = conn.cursor(cursor_factory=RealDictCursor)
         
@@ -1008,8 +1008,7 @@ async def get_plans():
         
         if not plans:
             return {"success": False, "plans": [], "message": "No plans available"}
-        
-        # RealDictCursor 已经返回字典格式
+        # RealDictCursor already returns dictionary format
         plans_list = []
         for plan in plans:
             plans_list.append({
@@ -1058,7 +1057,7 @@ async def create_checkout_session(
         Authorization: Bearer <your_token>
     """
     try:
-        # 1. 验证 Bearer Token
+       # 1. Verify Bearer Token
         if not authorization:
             raise HTTPException(status_code=401, detail="No access token found")
         
@@ -1079,7 +1078,7 @@ async def create_checkout_session(
         except Exception as e:
             raise HTTPException(status_code=401, detail=f"Token verification failed: {str(e)}")
         
-        # 3. 调用 payment_operations 创建 Checkout Session
+           # 3. Call payment_operations to create Checkout Session
         from database.scripts import payment_operations
         
         result = payment_operations.create_stripe_checkout_session(
@@ -1114,7 +1113,7 @@ async def create_checkout_session(
 @router.get("/stripe/checkout-session/{session_id}", tags=["Payments"])
 async def get_checkout_session(
     session_id: str,
-    current_user: dict = Depends(get_current_user_from_bearer)  # ← 改为 Bearer
+    current_user: dict = Depends(get_current_user_from_bearer)  # Using  Bearer
 ):
     try:
         result = payment_operations.get_checkout_session_details(session_id)
@@ -1132,7 +1131,7 @@ async def get_checkout_session(
 @router.get("/stripe/verify-session/{session_id}", tags=["Payments"])
 async def verify_checkout_session(
     session_id: str,
-    current_user: dict = Depends(get_current_user_from_bearer)  # ????? Bearer
+    current_user: dict = Depends(get_current_user_from_bearer)  # Using  Bearer
 ):
     """
     Verify Stripe Checkout session and write transaction/subscription to DB.
@@ -1154,7 +1153,7 @@ async def verify_checkout_session(
 @router.get("/users/{username}/subscription", tags=["Payments"])
 async def get_user_subscription(
     username: str,
-    current_user: dict = Depends(get_current_user_from_bearer)  # ← 改为 Bearer
+    current_user: dict = Depends(get_current_user_from_bearer)  # Using Bearer
 ):
     try:
         if current_user["username"] != username:
@@ -1205,7 +1204,7 @@ async def get_user_transactions(
 async def cancel_user_subscription(
     username: str,
     cancel_request: models.CancelSubscriptionRequest,
-    current_user: dict = Depends(get_current_user_from_bearer)  # ← 改为 Bearer
+    current_user: dict = Depends(get_current_user_from_bearer)  # Using Bearer
 ):
     try:
         if current_user["username"] != username:
@@ -1232,43 +1231,43 @@ async def cancel_user_subscription(
 @router.post("/stripe/webhook", tags=["Payments"])
 async def stripe_webhook(request: Request):
     """
-    Stripe Webhook 接收端点
+   Stripe Webhook receiver endpoint
     
-    **重要**: 此端点必须配置在 Stripe Dashboard 中。
+    **Important**: This endpoint must be configured in Stripe Dashboard.
     
-    **配置步骤**:
-    1. 登录 Stripe Dashboard
-    2. 进入 Developers > Webhooks
-    3. 添加端点 URL: https://your-domain.com/stripe/webhook
-    4. 选择事件类型
-    5. 复制 Webhook 签名密钥到 .env
+    **Configuration steps**:
+    1. Login to Stripe Dashboard
+    2. Go to Developers > Webhooks
+    3. Add endpoint URL: https://your-domain.com/stripe/webhook
+    4. Select event types
+    5. Copy Webhook signing secret to .env
     
     Args:
-        request: FastAPI Request 对象
+        request: FastAPI Request object
     
     Returns:
-        dict: Webhook 处理结果
+        dict: Webhook processing result
     """
     try:
-        # 获取原始请求体和签名
+             # Get raw request body and signature
         payload = await request.body()
         signature = request.headers.get("stripe-signature")
         
         if not signature:
             raise HTTPException(status_code=400, detail="Missing stripe-signature header")
         
-        # 处理 Webhook 事件
+           # Process Webhook event
         result = payment_operations.handle_stripe_webhook(
             payload=payload,
             signature=signature
         )
         
-        # 总是返回 200，即使处理失败（避免 Stripe 重试）
+       # Always return 200, even if processing fails (to avoid Stripe retries)
         return {"received": True, "event_id": result.get("event_id")}
     
     except Exception as e:
         print(f"Webhook error: {e}")
-        # 返回 200 避免 Stripe 重试
+        # Return 200 to avoid Stripe retries
         return {"received": False, "error": str(e)}
 
 
@@ -1276,7 +1275,7 @@ async def stripe_webhook(request: Request):
 async def check_subscription_limit(
     username: str,
     limit_type: str = Query(..., description="限制类型"),
-    current_user: dict = Depends(get_current_user_from_bearer)  # ← 改为 Bearer
+    current_user: dict = Depends(get_current_user_from_bearer)  # Using Bearer
 ):
     try:
         if current_user["username"] != username:
@@ -1312,7 +1311,7 @@ async def create_payment_intent(
     - create-payment-intent: 在你的网站内嵌入支付表单
     """
     try:
-        # 1. 验证 Bearer Token
+       # 1. Verify Bearer Token
         if not authorization or not authorization.startswith("Bearer "):
             raise HTTPException(status_code=401, detail="Invalid authorization")
         
@@ -1327,7 +1326,7 @@ async def create_payment_intent(
         except Exception as e:
             raise HTTPException(status_code=401, detail=f"Token verification failed: {str(e)}")
         
-        # 2. 获取套餐价格
+         # 2. Get plan price
         conn = psycopg2.connect(os.getenv("DATABASE_URL"))
         cursor = conn.cursor(cursor_factory=RealDictCursor)
         
@@ -1344,7 +1343,7 @@ async def create_payment_intent(
             conn.close()
             raise HTTPException(status_code=404, detail=f"Plan not found: {request_data.plan_key}")
         
-        # 3. 创建 Stripe Payment Intent
+         # 3. Create Stripe Payment Intent
         try:
             payment_intent = stripe.PaymentIntent.create(
                 amount=plan['price_cents'],
@@ -1362,7 +1361,7 @@ async def create_payment_intent(
             
             print(f"✅ Payment Intent created: {payment_intent.id} for user {username}")
             
-            # 4. 记录到数据库
+             # 4. Record to database
             cursor.execute("""
                 INSERT INTO payments.stripe_transactions 
                 (user_id, plan_key, amount_cents, currency, 
@@ -1416,12 +1415,12 @@ async def confirm_payment(
     authorization: str = Header(None)
 ):
     """
-    确认支付成功并激活订阅
+    Confirm payment success and activate subscription
     
-    ✅ 自动检测支付方式：card / apple_pay / google_pay
+    ✅ Auto-detect payment method: card / apple_pay / google_pay
     """
     try:
-        # 1. 验证 Token
+          # 1. Verify Token
         if not authorization or not authorization.startswith("Bearer "):
             raise HTTPException(status_code=401, detail="Invalid authorization")
         
@@ -1434,12 +1433,11 @@ async def confirm_payment(
             username = payload.get("username")
         except Exception as e:
             raise HTTPException(status_code=401, detail=f"Token verification failed: {str(e)}")
-        
-        # 2. 检索 Payment Intent（展开 payment_method）
+         # 2. Retrieve Payment Intent (expand payment_method)
         try:
             payment_intent = stripe.PaymentIntent.retrieve(
                 request_data.payment_intent_id,
-                expand=['payment_method']  # ← 添加展开
+                expand=['payment_method']  #Expand payment method
             )
         except stripe.error.StripeError as e:
             raise HTTPException(status_code=400, detail=f"Invalid Payment Intent: {str(e)}")
@@ -1450,8 +1448,8 @@ async def confirm_payment(
                 detail=f"Payment not completed. Status: {payment_intent.status}"
             )
         
-        # 3. 检测支付方式 ✅ 新增逻辑
-        payment_method_type = 'card'  # 默认值
+              # 3. Detect payment method ✅ New logic
+        payment_method_type = 'card'  # Default value
         card_brand = None
         card_last4 = None
         
@@ -1459,13 +1457,13 @@ async def confirm_payment(
             pm = payment_intent.payment_method
             payment_method_type = pm.type  # 'card' / 'apple_pay' / 'google_pay' / 'link'
             
-            # 如果是卡支付，提取卡信息
+           # If card payment, extract card information
             if pm.type == 'card' and hasattr(pm, 'card'):
                 card_brand = pm.card.brand  # 'visa', 'mastercard', 'amex'
                 card_last4 = pm.card.last4
             
-            # Apple Pay 和 Google Pay 本质上是 tokenized card
-            # Stripe 会自动标记为 'card' 类型，但可以通过 wallet 字段判断
+            # Apple Pay and Google Pay are essentially tokenized cards
+            # Stripe automatically marks them as 'card' type, but can be identified
             if pm.type == 'card' and hasattr(pm.card, 'wallet'):
                 wallet_type = pm.card.wallet.type if pm.card.wallet else None
                 if wallet_type == 'apple_pay':
@@ -1473,8 +1471,8 @@ async def confirm_payment(
                 elif wallet_type == 'google_pay':
                     payment_method_type = 'google_pay'
                 
-                # Apple Pay / Google Pay 不暴露真实卡号
-                # 但 Stripe 会提供虚拟卡号
+                     # Apple Pay / Google Pay don't expose real card numbers
+                # But Stripe provides virtual card numbers
                 if pm.card.wallet and hasattr(pm.card.wallet, 'dynamic_last4'):
                     card_last4 = pm.card.wallet.dynamic_last4
         
@@ -1482,16 +1480,17 @@ async def confirm_payment(
         if card_brand:
             print(f"   Card: {card_brand} ending in {card_last4}")
         
-        # 4. 从 metadata 获取套餐信息
+            # 4. Get plan information from metadata
         plan_key = payment_intent.metadata.get('plan_key')
         if not plan_key:
             raise HTTPException(status_code=400, detail="Missing plan_key in payment metadata")
         
-        # 5. 更新交易状态（✅ 保存支付方式）
+          # 5. Update transaction status (✅ Save payment method)
         conn = psycopg2.connect(os.getenv("DATABASE_URL"))
         cursor = conn.cursor(cursor_factory=RealDictCursor)
         
-        # 更新交易记录
+                
+        # Update transaction record
         cursor.execute("""
             UPDATE payments.stripe_transactions
             SET status = 'succeeded',
@@ -1505,9 +1504,9 @@ async def confirm_payment(
             RETURNING id, plan_key, amount_cents, currency
         """, (
             payment_intent.latest_charge,
-            payment_method_type,  # ← 保存支付方式
-            card_brand,           # ← 保存卡品牌（Apple Pay/Google Pay 为 NULL）
-            card_last4,           # ← 保存后四位（虚拟卡号）
+            payment_method_type,  
+            card_brand,          
+            card_last4,          
             request_data.payment_intent_id
         ))
         
@@ -1518,7 +1517,7 @@ async def confirm_payment(
             conn.close()
             raise HTTPException(status_code=404, detail="Transaction not found")
         
-        # 6. 获取套餐信息
+           # 6. Get plan information
         cursor.execute("""
             SELECT tier, billing_cycle, duration_days
             FROM payments.plans
@@ -1527,7 +1526,7 @@ async def confirm_payment(
         
         plan = cursor.fetchone()
         
-        # 7. 创建/更新订阅
+            # 7. Create/update subscription
         start_date = datetime.now()
         end_date = start_date + timedelta(days=plan['duration_days'])
         
@@ -1567,7 +1566,7 @@ async def confirm_payment(
             'payment_intent_id': payment_intent.id,
             'subscription_id': subscription['subscription_id'],
             'payment_method': {
-                'type': payment_method_type,  # ← 返回支付方式
+                'type': payment_method_type,  # Return payment method
                 'card_brand': card_brand,
                 'card_last4': card_last4
             },
@@ -1591,22 +1590,22 @@ async def confirm_payment(
         traceback.print_exc()
         raise HTTPException(status_code=500, detail=str(e))
 
+# ==========================================================================
+# Add new API endpoint to query Apple Pay and Google Pay usage statistics
+# ==========================================================================
 
-##==========================================================================
-##添加新的 API 端点查询 Apple Pay 和 Google Pay 使用情况：
-##//
 
 @router.get("/admin/payment-methods-stats", tags=["Payments"])
 async def get_payment_methods_stats(
     current_user: dict = Depends(get_current_user_from_bearer)
 ):
     """
-    查询各支付方式的使用统计
+     Query usage statistics for each payment method
     
-    返回：
-    - 各支付方式的交易数量
-    - 各支付方式的总收入
-    - 成功率
+    Returns:
+    - Transaction count for each payment method
+    - Total revenue for each payment method
+    - Success rate
     """
     try:
         conn = psycopg2.connect(os.getenv("DATABASE_URL"))
@@ -1673,7 +1672,7 @@ async def capture_paypal_order(
     request: Request,
     current_user: dict = Depends(get_current_user_from_bearer)
 ):
-    """捕获 PayPal 订单"""
+   """Create PayPal order"""
     try:
         body = await request.json()
         order_id = body.get("order_id")
