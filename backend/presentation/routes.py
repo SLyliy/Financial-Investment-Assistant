@@ -38,7 +38,7 @@ async def get_current_user_from_bearer(
     credentials: HTTPAuthorizationCredentials = Depends(security)
 ) -> dict:
     """
-    从 Bearer Token 获取当前用户
+    from Bearer Token get user
     """
     try:
         token = credentials.credentials
@@ -1672,7 +1672,7 @@ async def capture_paypal_order(
     request: Request,
     current_user: dict = Depends(get_current_user_from_bearer)
 ):
-   """Create PayPal order"""
+    """Capture PayPal order."""
     try:
         body = await request.json()
         order_id = body.get("order_id")

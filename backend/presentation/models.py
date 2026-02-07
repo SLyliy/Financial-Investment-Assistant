@@ -462,10 +462,10 @@ class CancelSubscriptionRequest(BaseModel):
 # ============================================================================
 
 class CreatePaymentIntentRequest(BaseModel):
-      """Create Payment Intent request"""
+    """Create Payment Intent request."""
     plan_key: str
     currency: str = "usd"
 
 class ConfirmPaymentRequest(BaseModel):
-     """Confirm payment request"""
+    """Confirm payment request."""
     payment_intent_id: str
