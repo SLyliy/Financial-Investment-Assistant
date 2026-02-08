@@ -275,20 +275,18 @@ export default function NewsSection({ coin, preferredCoins = [], isStock = false
     const isLongSource = n.source && n.source.split(' ').length > 6;
     const key = `${keyPrefix}${i}`;
 
-    // Determine sentiment badge color for stock news
-    const getSentimentColor = (sentiment) => {
-      if (!sentiment) return null;
-      const label = sentiment.toLowerCase().replace(/-/g, '');
-      if (label.includes('bullish')) return 'bg-green-500';
-      if (label.includes('bearish')) return 'bg-red-500';
-      if (label.includes('neutral')) return 'bg-gray-500';
-      return 'bg-blue-500';
-    };
-
-    // Format sentiment label for display
-    const formatSentimentLabel = (label) => {
-      if (!label) return '';
-      return label.replace(/-/g, ' '); // "Somewhat-Bullish" -> "Somewhat Bullish"
+    // Map all sentiment labels to positive/negative/neutral and set color
+    const mapSentiment = (sentiment) => {
+      if (!sentiment) return { label: '', color: '' };
+      const label = sentiment.toLowerCase();
+      if (label.includes('bullish') || label === 'positive') {
+        return { label: 'Positive', color: 'bg-green-500' };
+      }
+      if (label.includes('bearish') || label === 'negative') {
+        return { label: 'Negative', color: 'bg-red-500' };
+      }
+      // 其它都归为 neutral
+      return { label: 'Neutral', color: 'bg-orange-400' };
     };
 
     // Format authors array
@@ -326,11 +324,14 @@ export default function NewsSection({ coin, preferredCoins = [], isStock = false
                     Relevant
                   </span>
                 )}
-                {n.sentiment && (
-                  <span className={`px-2 py-0.5 rounded-md text-xs font-semibold text-white ${getSentimentColor(n.sentiment)}`}>
-                    {formatSentimentLabel(n.sentiment)}
-                  </span>
-                )}
+                {n.sentiment && (() => {
+                  const mapped = mapSentiment(n.sentiment);
+                  return (
+                    <span className={`px-2 py-0.5 rounded-md text-xs font-semibold text-white ${mapped.color}`}>
+                      {mapped.label}
+                    </span>
+                  );
+                })()}
               </div>
             </div>
 

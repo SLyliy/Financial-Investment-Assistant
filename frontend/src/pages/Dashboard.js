@@ -4,12 +4,14 @@ import { FaChartLine, FaStar, FaGlobe, FaChevronDown, FaLock } from 'react-icons
 import { useAuth } from '../context/AuthContext';
 import PreferenceTable from '../components/PreferenceTable';
 import SentimentAnalysisNoCoin from '../components/SentimentAnalysisNoCoin';
+import GeneralSentimentOverview from '../components/GeneralSentimentOverview';
 import DashboardTradeComparison from '../components/DashboardTradeComparison';
 import DashboardTradeChartSingle from '../components/DashboardTradeChartSingle';
 import MarketSummary from '../components/MarketSummary';
 import NewsSection from '../components/NewsSection';
 import SocialSection from '../components/SocialSection';
 import WhalesTransaction from '../components/WhalesTransaction';
+import SocialSentimentOverview from '../components/SocialSentimentOverview';
 import chartBg from './chartpattern1.png';
 import { apiService } from '../services/api';
 
@@ -332,6 +334,19 @@ const Dashboard = () => {
                       assetGroups={groupedAssetsForPriceComparison}
                       preferenceAssets={preferenceAssets}
                     />
+                  </div>
+
+                  {/* Row 3.5: General News Sentiment Overview (Task 1) */}
+                  <div className="w-full">
+                    <GeneralSentimentOverview 
+                      market={selectedAsset?.category || 'crypto'} 
+                      windowHours={24} 
+                    />
+                  </div>
+
+                  {/* Row 3.6: General Social Sentiment Overview (Task 2) */}
+                  <div className="w-full">
+                    <SocialSentimentOverview windowHours={24} />
                   </div>
 
                   {/* Row 4: Sentiment Analysis */}
