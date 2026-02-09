@@ -240,8 +240,38 @@ const Dashboard = () => {
     );
   }
 
+  async function testCommissionPurchase() {
+  const payload = {
+    provider: "test",
+    provider_payment_id: "test_" + Date.now(), // unique every click
+    amount_cents: 1999,                        // $19.99
+    currency: "USD"
+  };
+
+  const res = await fetch("http://localhost:8000/api/billing/record-purchase", {
+    method: "POST",
+    credentials: "include", // IMPORTANT: sends login cookie
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+
+  const data = await res.json().catch(() => ({}));
+  console.log("status", res.status, data);
+
+  if (!res.ok) {
+    alert(`Failed: ${res.status}\n${JSON.stringify(data, null, 2)}`);
+    return;
+  }
+  alert(`Success!\n${JSON.stringify(data, null, 2)}`);
+}
+
+
   return (
     <div className="py-12">
+    <button onClick={testCommissionPurchase}>
+      Test Purchase (Commission)
+    </button>
+
       <div className="mx-auto w-full">
         {activeTab === 'user' ? (
           <motion.div

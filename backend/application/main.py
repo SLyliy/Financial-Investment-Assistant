@@ -1,4 +1,4 @@
-from fastapi import FastAPI, HTTPException, Query, Body
+from fastapi import FastAPI, HTTPException, Query, Body, Depends, Request
 from fastapi.middleware.cors import CORSMiddleware
 from typing import Dict, Any, Optional
 from pydantic import BaseModel
@@ -13,7 +13,11 @@ from presentation import routes
 import psycopg2
 from psycopg2.extras import RealDictCursor
 import httpx
-
+from database.scripts import influencer_commission
+from database.scripts import user_auth
+import time
+import uuid
+import os
 from application.helper.logging import setup_logging, log_request, log_response, log_error
 from application.clients.polygon_client import PolygonClient
 from application.clients.twelvedata_client import TwelveDataClient
@@ -26,6 +30,8 @@ from application.clients.social_sentiment import SocialSentimentClient
 from application.clients.reddit import RedditAPIClient
 from database.scripts import data_request
 
+
+
 logger = setup_logging()
 load_dotenv(dotenv_path='../../.env')
 
@@ -37,6 +43,33 @@ tags_metadata = [
 ]
 
 app = FastAPI(title="Safeguard AI Investment Assistant API", version="1.0", openapi_tags=tags_metadata)
+
+USE_STRIPE_MOCK = os.getenv("STRIPE_MOCK", "FALSE").lower() == "true"
+
+
+
+@app.middleware("http")
+async def log_all_requests(request: Request, call_next):
+    start_time = time.time()
+
+    # Log incoming request
+    logger.info(
+        f"🌐 REQUEST → {request.method} {request.url.path}"
+        f" | query={dict(request.query_params)}"
+    )
+
+    response = await call_next(request)
+
+    duration = round((time.time() - start_time) * 1000, 2)
+
+    # Log response
+    logger.info(
+        f"✅ RESPONSE ← {request.method} {request.url.path}"
+        f" | status={response.status_code}"
+        f" | {duration}ms"
+    )
+
+    return response
 
 app.add_middleware(
     CORSMiddleware,
@@ -972,3 +1005,75 @@ async def get_reddit_posts(
     except Exception as e:
         log_error(logger, endpoint, e)
         raise HTTPException(status_code=500, detail=str(e))
+    
+class RecordPurchaseBody(BaseModel):
+    provider: str
+    provider_payment_id: Optional[str] = None
+    amount_cents: int
+    currency: str = "USD"
+    influencer_code: Optional[str] = None
+
+# @app.post("/api/billing/record-purchase")
+# async def record_purchase(
+#     body: RecordPurchaseBody,
+#     user_id: str = Depends(user_auth.get_current_user_id_from_cookie),
+# ):
+#     """
+#     Call this AFTER payment success.
+#     Uses buyer's stored auth.users.influencer_code to decide commission.
+#     """
+#     buyer_user_id = int(user_id)
+
+#     result = influencer_commission.record_paid_order_and_apply_commission(
+#         buyer_user_id=buyer_user_id,
+#         provider=body.provider,
+#         provider_payment_id=body.provider_payment_id,
+#         amount_cents=body.amount_cents,
+#         currency=body.currency,
+#         commission_rate=0.30,
+#         activation_sales_threshold_cents=0,  # set e.g. 10000 for $100 threshold if you want
+#     )
+
+#     if not result.get("success"):
+#         raise HTTPException(status_code=400, detail=result.get("message", "Failed to record purchase"))
+
+#     return result
+@app.post("/api/billing/record-purchase")
+async def record_purchase(
+    body: RecordPurchaseBody,
+    user_id: str = Depends(user_auth.get_current_user_id_from_cookie),
+):
+    buyer_user_id = int(user_id)
+
+    # ---- OPTION A: FORCE A UNIQUE PAYMENT ID IN MOCK MODE ----
+    if USE_STRIPE_MOCK:
+        # if frontend didn't send one, generate one
+        if not body.provider_payment_id or body.provider_payment_id.strip() == "":
+            body.provider_payment_id = f"mock_pi_{int(time.time())}_{uuid.uuid4().hex[:8]}"
+    else:
+        # in real mode, don't allow blank ids (kills idempotency + tracing)
+        if not body.provider_payment_id or body.provider_payment_id.strip() == "":
+            raise HTTPException(status_code=400, detail="provider_payment_id is required")
+
+    # OPTIONAL: allow overriding influencer code in mock mode
+    # (Only do this if you WANT to test commission without a full auth flow)
+    if USE_STRIPE_MOCK and body.influencer_code:
+        influencer_commission.set_user_influencer_code_if_missing(
+            buyer_user_id=buyer_user_id,
+            influencer_code=body.influencer_code
+        )
+
+    result = influencer_commission.record_paid_order_and_apply_commission(
+        buyer_user_id=buyer_user_id,
+        provider=body.provider,
+        provider_payment_id=body.provider_payment_id,
+        amount_cents=body.amount_cents,
+        currency=body.currency,
+        commission_rate=0.30,
+        activation_sales_threshold_cents=0,
+    )
+
+    if not result.get("success"):
+        raise HTTPException(status_code=400, detail=result.get("message", "Failed to record purchase"))
+
+    return result

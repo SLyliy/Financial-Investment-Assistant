@@ -32,4 +32,4 @@ wait' > /start.sh && chmod +x /start.sh
 EXPOSE 11434
 
 # Start the service
-CMD ["/start.sh"] 
+CMD ["/start.sh"]

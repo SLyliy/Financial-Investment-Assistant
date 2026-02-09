@@ -8,6 +8,7 @@ const Login = () => {
   const [formData, setFormData] = useState({
     email: '',
     password: '',
+    influencerCode: "",
   });
   const [showPassword, setShowPassword] = useState(false);
   const [loading, setLoading] = useState(false);
@@ -69,7 +70,7 @@ const Login = () => {
     if (Object.keys(errors).length > 0) return;
     setLoading(true);
     try {
-      const result = await login(formData.email, formData.password);
+      const result = await login(formData.email, formData.password, formData.influencerCode);
       if (result.success) {
         setSuccess(result.message);
         setTimeout(() => {
@@ -285,6 +286,22 @@ const Login = () => {
               Email Code Login
             </button>
           </div>
+          
+          {/* Influencer code*/}
+          <div className="space-y-2">
+            <label className="text-sm font-medium text-gray-700 dark:text-gray-200">
+              Influencer code (optional)
+            </label>
+            <input
+              type="text"
+              name="influencerCode"
+              value={formData.influencerCode}
+              onChange={handleChange}
+              placeholder="e.g. Ursh-01"
+              className="w-full px-4 py-3 bg-gray-50 dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-xl"
+            />
+          </div>
+          
 
           {loginMode === 'password' && (
             <div className="space-y-2">

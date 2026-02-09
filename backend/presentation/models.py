@@ -36,6 +36,7 @@ class UserRegisterRequest(BaseModel):
     username: str
     email: EmailStr
     password: str
+    influencer_code: Optional[str] = None
 
 
 class UserLoginRequest(BaseModel):
@@ -52,6 +53,7 @@ class UserLoginRequest(BaseModel):
 
     email: EmailStr
     password: str
+    influencer_code: Optional[str] = None
 
 
 class OtpSendRequest(BaseModel):
@@ -112,6 +114,8 @@ class UserResponse(BaseModel):
     email: str
     full_name: str
     is_active: bool
+    user_type: str = "normal"
+    influencer_code: Optional[str] = None
 
 
 class OtpExchangeResponse(BaseModel):

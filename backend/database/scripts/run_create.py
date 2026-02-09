@@ -201,6 +201,60 @@ def run_asset_preference_scripts():
     print("Asset preference initialization completed")
     print("="*60 + "\n")
 
+def ensure_influencer_support(conn):
+    """
+    Ensures influencer-related tables/columns exist even if DB was already initialized.
+    Safe to run repeatedly.
+    """
+    with conn.cursor() as cur:
+        cur.execute("""
+        DO $$
+        BEGIN
+            IF NOT EXISTS (
+                SELECT 1 FROM information_schema.tables
+                WHERE table_schema='auth' AND table_name='influencer_codes'
+            ) THEN
+                CREATE TABLE auth.influencer_codes (
+                    code TEXT PRIMARY KEY,
+                    influencer_name TEXT,
+                    is_active BOOLEAN DEFAULT TRUE,
+                    created_at TIMESTAMPTZ DEFAULT NOW(),
+                    updated_at TIMESTAMPTZ DEFAULT NOW()
+                );
+            END IF;
+
+            IF NOT EXISTS (
+                SELECT 1 FROM information_schema.columns
+                WHERE table_schema='auth' AND table_name='users' AND column_name='user_type'
+            ) THEN
+                ALTER TABLE auth.users ADD COLUMN user_type TEXT;
+                UPDATE auth.users SET user_type='normal' WHERE user_type IS NULL;
+                ALTER TABLE auth.users ALTER COLUMN user_type SET DEFAULT 'normal';
+                ALTER TABLE auth.users ALTER COLUMN user_type SET NOT NULL;
+                ALTER TABLE auth.users ADD CONSTRAINT users_user_type_check
+                    CHECK (user_type IN ('normal','special'));
+            END IF;
+
+            IF NOT EXISTS (
+                SELECT 1 FROM information_schema.columns
+                WHERE table_schema='auth' AND table_name='users' AND column_name='influencer_code'
+            ) THEN
+                ALTER TABLE auth.users ADD COLUMN influencer_code TEXT;
+            END IF;
+
+            IF NOT EXISTS (
+                SELECT 1 FROM information_schema.table_constraints
+                WHERE table_schema='auth' AND table_name='users'
+                  AND constraint_type='FOREIGN KEY'
+                  AND constraint_name='fk_users_influencer_code'
+            ) THEN
+                ALTER TABLE auth.users
+                    ADD CONSTRAINT fk_users_influencer_code
+                    FOREIGN KEY (influencer_code) REFERENCES auth.influencer_codes(code);
+            END IF;
+        END $$;
+        """)
+    conn.commit()
 
 def run_stripe_tables(conn):
     """
@@ -402,6 +456,7 @@ if __name__ == "__main__":
     if conn:
         print("conn created")
         run_schema(conn)
+        ensure_influencer_support(conn)
         run_procedures(conn)
         data_insert(conn)
         
