@@ -6,7 +6,9 @@ import json
 from pathlib import Path
 import os
 from dotenv import load_dotenv
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
+import asyncio
+import re
 from presentation import routes
 import psycopg2
 from psycopg2.extras import RealDictCursor
@@ -24,7 +26,9 @@ from application.clients.chatgpt_client import ChatGPTClient, ChatGPTRequest, Ch
 from application.clients.deepseek_client import DeepSeekClient
 from application.clients.whale_tracking import BlockCypherClient
 from application.clients.news_sentiment import NewsSentimentClient
+from application.clients.social_sentiment import SocialSentimentClient
 from application.clients.reddit import RedditAPIClient
+from database.scripts import data_request
 
 
 
@@ -82,6 +86,7 @@ chatgpt_client = ChatGPTClient()
 deepseek_client = DeepSeekClient()
 blockcypher_client = BlockCypherClient()
 news_client = NewsSentimentClient()
+social_sentiment_client = SocialSentimentClient()
 reddit_client = RedditAPIClient()
 
 DATABASE_URL = os.getenv("DATABASE_URL")
@@ -637,6 +642,248 @@ async def get_news_sentiment(
             log_response(logger, endpoint, result, success=result.get("success", True))
             return result
         
+    except Exception as e:
+        log_error(logger, endpoint, e)
+        raise HTTPException(status_code=500, detail=str(e))
+
+@app.get("/api/news/sentiment/summary", tags=["News"])
+async def get_news_sentiment_summary(
+    tickers: Optional[str] = None,
+    topics: Optional[str] = None,
+    time_from: Optional[str] = None,
+    time_to: Optional[str] = None,
+    sort: str = "LATEST",
+    limit: int = 1000,
+    market: Optional[str] = None,
+    window_hours: int = 24
+):
+    endpoint = "GET /api/news/sentiment/summary"
+    log_request(logger, endpoint, {
+        "tickers": tickers,
+        "topics": topics,
+        "time_from": time_from,
+        "time_to": time_to,
+        "sort": sort,
+        "limit": limit,
+        "market": market,
+        "window_hours": window_hours
+    })
+
+    try:
+        now = datetime.utcnow()
+        if not time_to:
+            time_to = now.strftime("%Y%m%dT%H%M")
+        if not time_from:
+            time_from = (now - timedelta(hours=window_hours)).strftime("%Y%m%dT%H%M")
+
+        if USING_MOCK_DATA:
+            if market == "crypto":
+                mock_file = Path(__file__).parent.parent / "_lib" / "mock_news_sentiment_crypto.json"
+            elif market == "forex":
+                mock_file = Path(__file__).parent.parent / "_lib" / "mock_news_sentiment_forex.json"
+            else:
+                mock_file = Path(__file__).parent.parent / "_lib" / "mock_news_sentiment_stocks.json"
+
+            logger.info(f"[MOCK MODE] Loading mock data from: {mock_file}")
+            if not mock_file.exists():
+                logger.warning(f"[MOCK MODE] Mock file not found: {mock_file}; returning empty feed")
+                mock_data = {"feed": []}
+            else:
+                with open(mock_file, 'r') as f:
+                    mock_data = json.load(f)
+
+            articles = mock_data.get("feed") or mock_data.get("items", [])
+            logger.info(f"[MOCK MODE] Mock data loaded: {len(articles)} articles")
+
+            news_items = []
+            for article in articles:
+                ticker_sentiments = []
+                raw_sentiments = article.get("ticker_sentiments") or article.get("ticker_sentiment", [])
+
+                for ts in raw_sentiments:
+                    ticker_sentiments.append({
+                        "ticker": ts.get("ticker"),
+                        "relevance_score": float(ts.get("relevance_score", 0)),
+                        "sentiment_score": float(ts.get("sentiment_score") or ts.get("ticker_sentiment_score", 0)),
+                        "sentiment_label": ts.get("sentiment_label") or ts.get("ticker_sentiment_label", "Neutral")
+                    })
+
+                topics_list = []
+                for topic in article.get("topics", []):
+                    topics_list.append({
+                        "topic": topic.get("topic"),
+                        "relevance_score": float(topic.get("relevance_score", 0))
+                    })
+
+                news_items.append({
+                    "title": article.get("title"),
+                    "url": article.get("url"),
+                    "time_published": article.get("time_published"),
+                    "authors": article.get("authors", []),
+                    "summary": article.get("summary"),
+                    "banner_image": article.get("banner_image"),
+                    "source": article.get("source"),
+                    "category": article.get("category") or article.get("category_within_source"),
+                    "source_domain": article.get("source_domain"),
+                    "overall_sentiment_score": float(article.get("overall_sentiment_score", 0)),
+                    "overall_sentiment_label": article.get("overall_sentiment_label", "Neutral"),
+                    "ticker_sentiments": ticker_sentiments,
+                    "topics": topics_list
+                })
+
+            if tickers:
+                requested_tickers = [t.strip().upper() for t in tickers.split(",")]
+                logger.info(f"[MOCK MODE] Market: {market}, Filtering for tickers: {requested_tickers}")
+
+                filtered_items = []
+                for item in news_items:
+                    item_tickers = []
+                    for ts in item.get("ticker_sentiments", []):
+                        ticker = ts.get("ticker", "")
+                        if market == "forex" and ticker.startswith("FOREX:"):
+                            item_tickers.append(ticker.replace("FOREX:", ""))
+                        elif market == "crypto" and ticker.startswith("CRYPTO:"):
+                            item_tickers.append(ticker.replace("CRYPTO:", ""))
+                        else:
+                            item_tickers.append(ticker)
+
+                    if any(rt in item_tickers for rt in requested_tickers):
+                        filtered_items.append(item)
+
+                news_items = filtered_items
+                logger.info(f"[MOCK MODE] After filtering: {len(news_items)} articles")
+
+            news_items = news_items[:min(limit, 1000)]
+
+            summary = NewsSentimentClient.summarize_general_items(news_items)
+            summary.update({
+                "success": True,
+                "provider": "Mock Data",
+                "count": len(news_items),
+                "time_from": time_from,
+                "time_to": time_to,
+                "market": market,
+                "sentiment_score_definition": mock_data.get("sentiment_score_definition")
+            })
+
+            log_response(logger, endpoint, summary, success=True)
+            return summary
+
+        formatted_tickers = tickers
+        if tickers:
+            prefix = "CRYPTO:" if market == "crypto" else "FOREX:" if market == "forex" else ""
+            if prefix:
+                formatted_tickers = ",".join([
+                    f"{prefix}{t.strip().upper()}" if not t.strip().startswith(prefix) else t.strip().upper()
+                    for t in tickers.split(",")
+                ])
+
+        effective_limit = min(limit, 200)
+        result = await news_client.analyze_general_sentiment(
+            tickers=formatted_tickers,
+            topics=topics,
+            time_from=time_from,
+            time_to=time_to,
+            sort=sort,
+            limit=effective_limit
+        )
+
+        if result.get("success"):
+            result.update({
+                "time_from": time_from,
+                "time_to": time_to,
+                "market": market,
+                "count": result.get("total_articles", 0),
+                "limit": effective_limit
+            })
+
+        log_response(logger, endpoint, result, success=result.get("success", True))
+        return result
+
+    except Exception as e:
+        log_error(logger, endpoint, e)
+        raise HTTPException(status_code=500, detail=str(e))
+
+@app.get("/api/social/sentiment/summary", tags=["News"])
+async def get_social_sentiment_summary(
+    time_from: Optional[str] = None,
+    time_to: Optional[str] = None,
+    window_hours: int = 24,
+    limit: int = 1000
+):
+    endpoint = "GET /api/social/sentiment/summary"
+    log_request(logger, endpoint, {
+        "time_from": time_from,
+        "time_to": time_to,
+        "window_hours": window_hours,
+        "limit": limit
+    })
+
+    def parse_time(value: Optional[str]) -> Optional[datetime]:
+        if not value:
+            return None
+        if re.match(r"^\\d{8}T\\d{6}$", value):
+            return datetime.strptime(value, "%Y%m%dT%H%M%S").replace(tzinfo=timezone.utc)
+        if re.match(r"^\\d{8}T\\d{4}$", value):
+            return datetime.strptime(value, "%Y%m%dT%H%M").replace(tzinfo=timezone.utc)
+        try:
+            return datetime.fromisoformat(value.replace("Z", "+00:00"))
+        except ValueError:
+            return None
+
+    try:
+        now = datetime.now(timezone.utc)
+        start_dt = parse_time(time_from)
+        end_dt = parse_time(time_to)
+
+        if end_dt is None:
+            end_dt = now
+        if start_dt is None:
+            start_dt = end_dt - timedelta(hours=window_hours)
+
+        effective_limit = min(limit, 100)
+        posts_df = await asyncio.to_thread(
+            data_request.get_social_posts,
+            start_time=start_dt,
+            end_time=end_dt,
+            limit=effective_limit
+        )
+        if posts_df is None or posts_df.empty:
+            return {
+                "success": False,
+                "message": "No social data found for the requested window",
+                "time_from": start_dt.isoformat(),
+                "time_to": end_dt.isoformat()
+            }
+
+        posts = posts_df.to_dict(orient="records")
+        cache_key = (start_dt.isoformat(), end_dt.isoformat(), effective_limit, len(posts))
+        try:
+            summary = await asyncio.to_thread(
+                social_sentiment_client.summarize_posts,
+                posts,
+                cache_key
+            )
+        except Exception as e:
+            return {
+                "success": False,
+                "error": f"Social sentiment unavailable: {e}",
+                "time_from": start_dt.isoformat(),
+                "time_to": end_dt.isoformat()
+            }
+
+        result = {
+            "success": True,
+            "time_from": start_dt.isoformat(),
+            "time_to": end_dt.isoformat(),
+            "window_hours": window_hours,
+            "limit": effective_limit
+        }
+        result.update(summary)
+
+        log_response(logger, endpoint, result, success=True)
+        return result
+
     except Exception as e:
         log_error(logger, endpoint, e)
         raise HTTPException(status_code=500, detail=str(e))

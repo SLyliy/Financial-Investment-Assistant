@@ -3,8 +3,7 @@ import AppleGooglePayButton from './AppleGooglePayButton';
 import PayPalButton from './PayPalButton';
 
 /**
- * 支付方式选择器
- * 用于显示多种支付方式（Apple Pay、Google Pay、PayPal、卡支付）
+Apple Pay、Google Pay、PayPal
  */
 const PaymentMethodSelector = ({
   amount,
@@ -42,7 +41,7 @@ const PaymentMethodSelector = ({
         </div>
       )}
 
-      {/* PayPal 支付 */}
+      {/* PayPal  */}
       {showExpressCheckout && (
         <div>
           <PayPalButton
@@ -53,7 +52,7 @@ const PaymentMethodSelector = ({
         </div>
       )}
 
-      {/* 分隔线 */}
+      {/*  */}
       {showExpressCheckout && (
         <div className="relative">
           <div className="absolute inset-0 flex items-center">
@@ -65,7 +64,7 @@ const PaymentMethodSelector = ({
         </div>
       )}
 
-      {/* 传统卡支付 */}
+      {/* visa card */}
       {children}
     </div>
   );

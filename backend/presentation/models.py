@@ -306,18 +306,18 @@ class ComponentPreferenceGetResponse(BaseModel):
 
 class PlanResponse(BaseModel):
     """
-    套餐响应模型
+   Plan response model
     
-    用于返回可用套餐列表给前端。
+    Used to return available plan list to frontend.
     
     Attributes:
-        plan_key (str): 套餐唯一标识
-        tier (str): 套餐等级 (free, basic, premium, enterprise)
-        billing_cycle (str): 计费周期 (none, monthly, yearly)
-        price_cents (int): 价格(分)
-        currency (str): 货币代码 (USD, EUR 等)
-        description (Optional[str]): 套餐描述
-        features (Dict[str, Any]): 功能列表
+        plan_key (str): Unique plan identifier
+        tier (str): Plan tier (free, basic, premium, enterprise)
+        billing_cycle (str): Billing cycle (none, monthly, yearly)
+        price_cents (int): Price in cents
+        currency (str): Currency code (USD, EUR, etc.)
+        description (Optional[str]): Plan description
+        features (Dict[str, Any]): Feature list
     """
     plan_key: str
     tier: str
@@ -330,15 +330,15 @@ class PlanResponse(BaseModel):
 
 class CreateCheckoutSessionRequest(BaseModel):
     """
-    创建 Stripe Checkout 会话请求
+    Create Stripe Checkout session request
     
-    前端调用此模型创建支付会话。
+    Frontend calls this model to create payment session.
     
     Attributes:
-        plan_key (str): 要购买的套餐标识
-        success_url (str): 支付成功后跳转 URL
-        cancel_url (str): 支付取消后跳转 URL
-        customer_email (Optional[str]): 客户邮箱（可选）
+        plan_key (str): Plan identifier to purchase
+        success_url (str): Redirect URL after successful payment
+        cancel_url (str): Redirect URL after payment cancellation
+        customer_email (Optional[str]): Customer email (optional)
     """
     plan_key: str
     success_url: str
@@ -348,14 +348,14 @@ class CreateCheckoutSessionRequest(BaseModel):
 
 class CreateCheckoutSessionResponse(BaseModel):
     """
-    创建 Stripe Checkout 会话响应
+    Create Stripe Checkout session response
     
-    返回给前端用于跳转到 Stripe 支付页面。
+    Returned to frontend for redirecting to Stripe payment page.
     
     Attributes:
         session_id (str): Stripe Session ID
-        checkout_url (str): Stripe Checkout 页面 URL
-        expires_at (int): 会话过期时间戳
+        checkout_url (str): Stripe Checkout page URL
+        expires_at (int): Session expiration timestamp
     """
     session_id: str
     checkout_url: str
@@ -364,22 +364,22 @@ class CreateCheckoutSessionResponse(BaseModel):
 
 class StripeTransactionResponse(BaseModel):
     """
-    Stripe 交易记录响应
+    Stripe transaction record response
     
-    返回交易详情给前端。
+    Returns transaction details to frontend.
     
     Attributes:
-        id (int): 交易 ID
-        user_id (int): 用户 ID
-        plan_key (str): 套餐标识
-        amount_cents (int): 金额(分)
-        currency (str): 货币代码
-        status (str): 交易状态
-        payment_method_type (Optional[str]): 支付方式
-        card_last4 (Optional[str]): 卡号后4位
-        receipt_url (Optional[str]): 收据 URL
-        paid_at (Optional[str]): 支付时间
-        created_at (str): 创建时间
+        id (int): Transaction ID
+        user_id (int): User ID
+        plan_key (str): Plan identifier
+        amount_cents (int): Amount in cents
+        currency (str): Currency code
+        status (str): Transaction status
+        payment_method_type (Optional[str]): Payment method type
+        card_last4 (Optional[str]): Last 4 digits of card
+        receipt_url (Optional[str]): Receipt URL
+        paid_at (Optional[str]): Payment timestamp
+        created_at (str): Creation timestamp
     """
     id: int
     user_id: int
@@ -396,19 +396,19 @@ class StripeTransactionResponse(BaseModel):
 
 class SubscriptionResponse(BaseModel):
     """
-    订阅响应模型
+    Subscription response model
     
-    返回用户当前订阅详情。
+    Returns user's current subscription details.
     
     Attributes:
-        subscription_id (int): 订阅 ID
-        user_id (int): 用户 ID
-        plan_key (str): 套餐标识
-        status (str): 订阅状态 (active, expired, cancelled)
-        start_at (str): 开始时间
-        end_at (Optional[str]): 结束时间
-        auto_renew (bool): 是否自动续费
-        days_remaining (Optional[int]): 剩余天数
+        subscription_id (int): Subscription ID
+        user_id (int): User ID
+        plan_key (str): Plan identifier
+        status (str): Subscription status (active, expired, cancelled)
+        start_at (str): Start timestamp
+        end_at (Optional[str]): End timestamp
+        auto_renew (bool): Whether auto-renewal is enabled
+        days_remaining (Optional[int]): Days remaining
     """
     subscription_id: int
     user_id: int
@@ -422,21 +422,21 @@ class SubscriptionResponse(BaseModel):
 
 class UserSubscriptionDetailResponse(BaseModel):
     """
-    用户订阅详细信息响应
+   User subscription detailed information response
     
-    包含订阅和套餐的完整信息。
+    Contains complete subscription and plan information.
     
     Attributes:
-        has_subscription (bool): 是否有订阅
-        plan_tier (str): 套餐等级
-        plan_key (Optional[str]): 套餐标识
-        billing_cycle (Optional[str]): 计费周期
-        status (Optional[str]): 订阅状态
-        start_at (Optional[str]): 开始时间
-        end_at (Optional[str]): 结束时间
-        days_remaining (Optional[int]): 剩余天数
-        auto_renew (Optional[bool]): 是否自动续费
-        features (Optional[Dict[str, Any]]): 功能列表
+        has_subscription (bool): Whether user has a subscription
+        plan_tier (str): Plan tier level
+        plan_key (Optional[str]): Plan identifier
+        billing_cycle (Optional[str]): Billing cycle
+        status (Optional[str]): Subscription status
+        start_at (Optional[str]): Start timestamp
+        end_at (Optional[str]): End timestamp
+        days_remaining (Optional[int]): Days remaining
+        auto_renew (Optional[bool]): Whether auto-renewal is enabled
+        features (Optional[Dict[str, Any]]): Feature list
     """
     has_subscription: bool
     plan_tier: str
@@ -452,24 +452,24 @@ class UserSubscriptionDetailResponse(BaseModel):
 
 class CancelSubscriptionRequest(BaseModel):
     """
-    取消订阅请求
+    Cancel subscription request
     
     Attributes:
-        cancel_at_period_end (bool): 是否在周期结束时取消（默认 True）
+        cancel_at_period_end (bool): Whether to cancel at period end (default True)
     """
     cancel_at_period_end: bool = True
 
 
 
 # ============================================================================
-# Payment Intent 请求/响应模型
+# Payment Intent request/response models
 # ============================================================================
 
 class CreatePaymentIntentRequest(BaseModel):
-    """创建 Payment Intent 请求"""
+    """Create Payment Intent request."""
     plan_key: str
     currency: str = "usd"
 
 class ConfirmPaymentRequest(BaseModel):
-    """确认支付请求"""
+    """Confirm payment request."""
     payment_intent_id: str

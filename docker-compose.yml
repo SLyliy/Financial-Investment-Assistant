@@ -64,7 +64,12 @@ services:
       - .env
     depends_on:
       - backend
-    command: ["npm", "run", "dev", "--", "--host", "0.0.0.0"]
+    command:
+      [
+        "/bin/sh",
+        "-c",
+        "if [ ! -x node_modules/.bin/vite ]; then npm install; fi; npm run dev -- --host 0.0.0.0"
+      ]
 
   data:
     build:

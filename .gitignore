@@ -2,7 +2,7 @@
 
 
 
-# 数据库数据
+# database
 pgdata/
 *.db
 *.sqlite

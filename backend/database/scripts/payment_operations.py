@@ -843,6 +843,7 @@ from application.services.paypal_service import PaypalService
 
 load_dotenv()
 
+# Initialize Stripe
 stripe.api_key = os.getenv("STRIPE_SECRET_KEY")
 STRIPE_WEBHOOK_SECRET = os.getenv("STRIPE_WEBHOOK_SECRET")
 
@@ -850,11 +851,8 @@ DEFAULT_COMMISSION_RATE = 0.30
 
 
 def _get_conn():
-    """获取数据库连接"""
-    db = os.getenv("DATABASE_URL")
-    if not db:
-        raise RuntimeError("DATABASE_URL missing")
-    return psycopg2.connect(db)
+    """Get database connection"""
+    return psycopg2.connect(os.getenv("DATABASE_URL"))
 
 
 # ============================================================================
@@ -956,6 +954,12 @@ def record_paid_transaction_and_apply_commission(
 # ============================================================================
 
 def get_available_plans() -> Dict:
+    """
+       Get all available plans
+    
+    Returns:
+        dict: Response containing plan list
+    """
     conn = None
     cursor = None
     try:
@@ -989,7 +993,8 @@ def get_available_plans() -> Dict:
         """)
 
         plans = cursor.fetchall()
-
+        
+         # Format response
         formatted_plans = []
         for plan in plans:
             formatted_plans.append({
@@ -1036,12 +1041,26 @@ def create_stripe_checkout_session(
     cancel_url: str,
     customer_email: Optional[str] = None
 ) -> Dict:
+    """
+  Create Stripe Checkout session
+    
+    Args:
+        user_id: User ID
+        plan_key: Plan identifier
+        success_url: Payment success URL
+        cancel_url: Payment cancellation URL
+        customer_email: Customer email
+    
+    Returns:
+        dict: Response containing checkout_url
+    """
     conn = None
     cursor = None
     try:
         conn = _get_conn()
         cursor = conn.cursor(cursor_factory=RealDictCursor)
-
+        
+       # 1. Query plan information
         cursor.execute("""
             SELECT plan_key, tier, price_cents, currency, billing_cycle
             FROM payments.plans
@@ -1107,7 +1126,8 @@ def create_paypal_order(user_id: int, plan_key: str) -> Dict:
     try:
         conn = _get_conn()
         cursor = conn.cursor(cursor_factory=RealDictCursor)
-
+        
+       # 1. Query plan information
         cursor.execute("""
             SELECT plan_key, price_cents, currency
             FROM payments.plans
@@ -1117,12 +1137,15 @@ def create_paypal_order(user_id: int, plan_key: str) -> Dict:
         plan = cursor.fetchone()
         if not plan:
             return {'success': False, 'message': f'Plan {plan_key} not found'}
-
+            
+          # 2. Call PayPal Service to create order
         service = PaypalService()
         amount = f"{plan['price_cents'] / 100:.2f}"
         currency = plan['currency'].upper()
 
         order = service.create_order(amount, currency)
+        
+          # Get approval link
         approval_url = next((link['href'] for link in order['links'] if link['rel'] == 'approve'), None)
 
         return {'success': True, 'order_id': order['id'], 'approval_url': approval_url}
@@ -1138,6 +1161,15 @@ def create_paypal_order(user_id: int, plan_key: str) -> Dict:
 
 
 def capture_paypal_order(order_id: str) -> Dict:
+    """
+     Capture PayPal order
+    
+    Args:
+        order_id: PayPal order ID
+    
+    Returns:
+        dict: Capture result
+    """
     try:
         service = PaypalService()
         capture = service.capture_order(order_id)
@@ -1152,6 +1184,15 @@ def capture_paypal_order(order_id: str) -> Dict:
 
 
 def get_checkout_session_details(session_id: str) -> Dict:
+    """
+     Get Checkout Session details
+    
+    Args:
+        session_id: Stripe Session ID
+    
+    Returns:
+        dict: Session details
+    """
     try:
         session = stripe.checkout.Session.retrieve(session_id, expand=['payment_intent', 'subscription'])
         return {
@@ -1168,7 +1209,7 @@ def get_checkout_session_details(session_id: str) -> Dict:
 
 
 # ============================================================================
-# Subscriptions
+# User Subscription Query
 # ============================================================================
 
 def get_user_active_subscription(user_id: int) -> Dict:
@@ -1205,8 +1246,14 @@ def get_user_active_subscription(user_id: int) -> Dict:
 
         subscription = cursor.fetchone()
         if not subscription:
-            return {'success': True, 'has_subscription': False, 'plan_tier': 'free', 'message': 'No active subscription'}
-
+            return {
+                'success': True,
+                'has_subscription': False,
+                'plan_tier': 'free',
+                'message': 'No active subscription'
+            }
+        
+        # Calculate remaining days
         days_remaining = None
         if subscription['end_at']:
             days_remaining = (subscription['end_at'] - datetime.now()).days
@@ -1245,6 +1292,7 @@ def get_user_active_subscription(user_id: int) -> Dict:
 
 # ============================================================================
 # Transactions
+# Transaction Record Query
 # ============================================================================
 
 def get_user_transactions(user_id: int, limit: int = 10, status: Optional[str] = None) -> Dict:
@@ -1254,6 +1302,8 @@ def get_user_transactions(user_id: int, limit: int = 10, status: Optional[str] =
         conn = _get_conn()
         cursor = conn.cursor(cursor_factory=RealDictCursor)
 
+        
+        # Using new table payments.stripe_transactions
         query = """
             SELECT 
                 id,
@@ -1285,11 +1335,12 @@ def get_user_transactions(user_id: int, limit: int = 10, status: Optional[str] =
 
         cursor.execute(query, tuple(params))
         transactions = cursor.fetchall()
-
-        formatted = []
+        
+        # Format response
+        formatted_transactions = []
         for tx in transactions:
-            formatted.append({
-                'transaction_id': tx['id'],
+            formatted_transactions.append({
+                'transaction_id': tx['id'],  # New table primary key is id
                 'user_id': tx['user_id'],
                 'plan_key': tx['plan_key'],
                 'amount_cents': tx['amount_cents'],
@@ -1322,6 +1373,67 @@ def get_user_transactions(user_id: int, limit: int = 10, status: Optional[str] =
 # ============================================================================
 # Webhook handling
 # ============================================================================
+# Subscription Limit Check
+# ============================================================================
+
+def check_user_subscription_limit(user_id: int, limit_type: str) -> Dict:
+    """
+    检查用户订阅功能限制
+    
+    Args:
+        user_id: 用户 ID
+        limit_type: 限制类型 (news_analysis 或 social_analysis)
+    
+    Returns:
+        dict: 限制检查结果
+    """
+    subscription = get_user_active_subscription(user_id)
+    
+    if not subscription.get('has_subscription'):
+        return {
+            'success': True,
+            'has_limit': False,
+            'remaining': 0,
+            'limit': 0,
+            'message': 'No active subscription'
+        }
+    
+    features = subscription.get('features', {})
+    
+    if limit_type == 'news_analysis':
+        limit = features.get('news_analysis_limit', 0)
+    elif limit_type == 'social_analysis':
+        limit = features.get('social_analysis_limit', 0)
+    else:
+        return {'success': False, 'message': 'Invalid limit_type'}
+    
+    # -1 indicates unlimited
+    if limit == -1:
+        return {
+            'success': True,
+            'has_limit': True,
+            'remaining': -1,
+            'limit': -1,
+            'message': 'Unlimited'
+        }
+    
+   # TODO: Should query user's monthly usage count
+    # Simplified handling here
+    used_count = 0  # Should be queried from database
+    remaining = max(0, limit - used_count)
+    
+    return {
+        'success': True,
+        'has_limit': remaining > 0,
+        'remaining': remaining,
+        'limit': limit,
+        'used': used_count
+    }
+
+
+# ============================================================================
+# Webhook Processing (Simplified Version)
+# ============================================================================
 
 def handle_stripe_webhook(payload: bytes, signature: str) -> Dict:
     conn = None
@@ -1329,6 +1441,11 @@ def handle_stripe_webhook(payload: bytes, signature: str) -> Dict:
     event = None
     try:
         event = stripe.Webhook.construct_event(payload, signature, STRIPE_WEBHOOK_SECRET)
+        # Verify signature
+        event = stripe.Webhook.construct_event(
+            payload, signature, STRIPE_WEBHOOK_SECRET
+        )
+        
         print(f"Received webhook event: {event['type']}")
 
         conn = _get_conn()
@@ -1540,16 +1657,27 @@ def record_checkout_session(session_id: str) -> Dict:
 
 
 # ============================================================================
-# Cancel subscription
+# Subscription Cancellation
 # ============================================================================
 
 def cancel_user_subscription(user_id: int, cancel_at_period_end: bool = True) -> Dict:
+    """
+      Cancel user subscription
+    
+    Args:
+        user_id: User ID
+        cancel_at_period_end: Whether to cancel at period end
+    
+    Returns:
+        dict: Cancellation result
+    """
     conn = None
     cursor = None
     try:
         conn = _get_conn()
         cursor = conn.cursor(cursor_factory=RealDictCursor)
-
+        
+        # Query user's current subscription
         cursor.execute("""
             SELECT subscription_id, provider, provider_ref
             FROM payments.subscriptions
@@ -1562,8 +1690,13 @@ def cancel_user_subscription(user_id: int, cancel_at_period_end: bool = True) ->
             return {'success': False, 'message': 'No active subscription found'}
 
         if subscription['provider'] == 'stripe' and subscription['provider_ref']:
-            stripe.Subscription.modify(subscription['provider_ref'], cancel_at_period_end=cancel_at_period_end)
-
+            # Call Stripe API to cancel subscription
+            stripe.Subscription.modify(
+                subscription['provider_ref'],
+                cancel_at_period_end=cancel_at_period_end
+            )
+        
+        # Update database
         if cancel_at_period_end:
             cursor.execute("""
                 UPDATE payments.subscriptions
