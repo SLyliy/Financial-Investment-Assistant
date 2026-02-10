@@ -18,6 +18,7 @@ import AIChatbot from './components/AIchatbot';
 import ComprehensiveTable from './components/ComprehensiveTable';
 import FuturesAnalyze from './pages/Analysis/FuturesAnalyze';
 import TickerAnalyze from './pages/Analysis/TickerAnalyze';
+import MarketShakePage from './pages/Analysis/MarketShakePage';
 import CalendarPage from './pages/CalendarPage';
 import Userguide from './pages/Userguide';
 import LandingChat_new from './pages/LandingChat_new';
@@ -58,6 +59,7 @@ function AppShell() {
           <Route path="/ai-chat" element={<AIChatOllama />} />
           <Route path="/analysis/ticker" element={<TickerAnalyze />} />
           <Route path="/analysis/futures" element={<FuturesAnalyze />} />
+          <Route path="/analysis/market-shake" element={<MarketShakePage />} />
           <Route path="*" element={<Navigate to="/" replace />} />
           <Route path="/calendar" element={
             <ProtectedRoute>

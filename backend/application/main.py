@@ -31,6 +31,7 @@ from application.clients.reddit import RedditAPIClient
 from database.scripts import data_request
 
 
+from application.services.market_shake import MarketShakeService
 
 logger = setup_logging()
 load_dotenv(dotenv_path='../../.env')
@@ -88,6 +89,7 @@ blockcypher_client = BlockCypherClient()
 news_client = NewsSentimentClient()
 social_sentiment_client = SocialSentimentClient()
 reddit_client = RedditAPIClient()
+market_shake_service = MarketShakeService()
 
 DATABASE_URL = os.getenv("DATABASE_URL")
 USING_MOCK_DATA = os.getenv('USING_MOCK_DATA', 'FALSE').upper() == 'TRUE'
@@ -104,6 +106,71 @@ async def root():
     response = {"message": "Stock Correlation API", "version": "1.0", "timestamp": datetime.now().isoformat()}
     log_response(logger, endpoint, response)
     return response
+
+
+@app.get("/api/market-shake/summary")
+async def get_market_shake_summary():
+    endpoint = "GET /api/market-shake/summary"
+    log_request(logger, endpoint, {})
+    try:
+        result = market_shake_service.get_summary()
+        log_response(logger, endpoint, {"assets_count": len(result.get("assets", []))}, success=True)
+        return result
+    except Exception as e:
+        log_error(logger, endpoint, e)
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@app.get("/api/market-shake/events")
+async def get_market_shake_events(
+    scope: str = Query("single", description="single | combined"),
+    asset: str = Query("Bitcoin", description="Asset name. Used only in single mode."),
+    topN: int = Query(5, ge=1, le=50),
+    window: int = Query(126, ge=5, le=1000),
+    mergeGap: int = Query(180, ge=0, le=2000),
+    combinedBaseline: str = Query("normalized", description="combined baseline: normalized | geomean"),
+):
+    endpoint = "GET /api/market-shake/events"
+    params = {
+        "scope": scope,
+        "asset": asset,
+        "topN": topN,
+        "window": window,
+        "mergeGap": mergeGap,
+        "combinedBaseline": combinedBaseline,
+    }
+    log_request(logger, endpoint, params)
+    try:
+        normalized_scope = scope.lower()
+        if normalized_scope not in {"single", "combined"}:
+            raise HTTPException(status_code=400, detail="Invalid scope. Must be 'single' or 'combined'.")
+        baseline = combinedBaseline.lower()
+        if baseline not in {"normalized", "geomean"}:
+            raise HTTPException(status_code=400, detail="Invalid combinedBaseline. Must be 'normalized' or 'geomean'.")
+
+        result = market_shake_service.get_events(
+            scope=normalized_scope,
+            asset=asset if normalized_scope == "single" else "Bitcoin",
+            top_n=topN,
+            window=window,
+            merge_gap=mergeGap,
+            combined_baseline=baseline,
+        )
+        log_response(
+            logger,
+            endpoint,
+            {"series_count": len(result.get("series", [])), "events_count": len(result.get("events", []))},
+            success=True,
+        )
+        return result
+    except ValueError as ve:
+        log_error(logger, endpoint, ve)
+        raise HTTPException(status_code=400, detail=str(ve))
+    except HTTPException:
+        raise
+    except Exception as e:
+        log_error(logger, endpoint, e)
+        raise HTTPException(status_code=500, detail=str(e))
 
 @app.post("/api/correlation")
 async def calculate_correlation(request: Dict[str, Any] = Body(...)):

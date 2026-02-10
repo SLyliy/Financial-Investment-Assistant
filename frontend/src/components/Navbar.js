@@ -195,6 +195,12 @@ const Navbar = () => {
                   </Button>
                 </motion.div>
 
+                <motion.div whileHover={{ scale: 1.05 }} whileTap={{ scale: 0.95 }}>
+                  <Button variant="secondary" onClick={() => navigate('/analysis/market-shake')}>
+                    Market Shake
+                  </Button>
+                </motion.div>
+
                 <DropdownMenu>
                   <DropdownMenuTrigger asChild>
                     <motion.div whileHover={{ scale: 1.05 }} whileTap={{ scale: 0.95 }}>
@@ -278,6 +284,11 @@ const Navbar = () => {
                   </Button>
                 </motion.div>
                 <motion.div whileHover={{ scale: 1.05 }} whileTap={{ scale: 0.95 }}>
+                  <Button variant="secondary" onClick={() => navigate('/analysis/market-shake')}>
+                    Market Shake
+                  </Button>
+                </motion.div>
+                <motion.div whileHover={{ scale: 1.05 }} whileTap={{ scale: 0.95 }}>
                   <Button onClick={() => navigate('/signup')}>
                     Sign Up
                   </Button>
@@ -348,6 +359,9 @@ const Navbar = () => {
                       <Button variant="secondary" onClick={() => { navigate('/dashboard'); setIsOpen(false); }} className="w-full">
                         Dashboard
                       </Button>
+                      <Button variant="secondary" onClick={() => { navigate('/analysis/market-shake'); setIsOpen(false); }} className="w-full">
+                        Market Shake
+                      </Button>
                       <Button variant="secondary" onClick={() => { navigate('/preferences'); setIsOpen(false); }} className="w-full justify-start">
                         <FaCog />
                         Preferences
@@ -386,6 +400,9 @@ const Navbar = () => {
 
                       <Button variant="secondary" onClick={() => { navigate('/login'); setIsOpen(false); }} className="w-full">
                         Log In
+                      </Button>
+                      <Button variant="secondary" onClick={() => { navigate('/analysis/market-shake'); setIsOpen(false); }} className="w-full">
+                        Market Shake
                       </Button>
                       <Button onClick={() => { navigate('/signup'); setIsOpen(false); }} className="w-full">
                         Sign Up
