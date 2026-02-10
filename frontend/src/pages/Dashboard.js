@@ -14,6 +14,7 @@ import WhalesTransaction from '../components/WhalesTransaction';
 import SocialSentimentOverview from '../components/SocialSentimentOverview';
 import chartBg from './chartpattern1.png';
 import { apiService } from '../services/api';
+import CurrencyConverter from '../components/CurrencyConverter';
 
 const Dashboard = () => {
   const { user, loading } = useAuth();
@@ -448,6 +449,7 @@ const Dashboard = () => {
                         <MarketSummary selectedAsset={selectedAsset} />
                       </div>
                     </div>
+                    <CurrencyConverter />
                   </div>
                 </div>
               </div>
