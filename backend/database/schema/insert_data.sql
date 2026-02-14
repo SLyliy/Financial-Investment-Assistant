@@ -8,6 +8,12 @@
 -- Set the timezone to UTC for consistent timestamp handling
 SET TIME ZONE 'UTC';
 
+-- Seed influencer codes (optional)
+INSERT INTO auth.influencer_codes (code, influencer_name, is_active)
+VALUES
+    ('Ursh-01', 'Ursh', TRUE)
+ON CONFLICT (code) DO NOTHING;
+
 
 -- Insert initial data into the metadata.data_sources table
 -- This table contains information about various data sources used in the application.

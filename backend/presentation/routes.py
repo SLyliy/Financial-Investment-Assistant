@@ -120,6 +120,7 @@ async def register(user_data: models.UserRegisterRequest, response: Response):
             username=user_data.username,
             email=user_data.email,
             password=user_data.password,
+            influencer_code=user_data.influencer_code,
         )
 
         if result["success"]:
@@ -147,6 +148,8 @@ async def register(user_data: models.UserRegisterRequest, response: Response):
                     email=user_data["email"],
                     full_name=user_data["full_name"],
                     is_active=user_data["is_active"],
+                    user_type=user_data.get("user_type", "normal"),
+                    influencer_code=user_data.get("influencer_code"),
                 )
             else:
                 raise HTTPException(
@@ -196,7 +199,9 @@ async def login(user_data: models.UserLoginRequest, response: Response):
     try:
         # Attempt to authenticate user
         result = user_auth.user_login(
-            email=user_data.email, password=user_data.password
+            email=user_data.email,
+            password=user_data.password,
+            influencer_code=user_data.influencer_code,
         )
 
         print(f"Login result: {result}")
@@ -225,6 +230,8 @@ async def login(user_data: models.UserLoginRequest, response: Response):
                     email=user_data["email"],
                     full_name=user_data["full_name"],
                     is_active=user_data["is_active"],
+                    user_type=user_data.get("user_type", "normal"),
+                    influencer_code=user_data.get("influencer_code"),
                 )
 
                 return {
@@ -472,6 +479,8 @@ async def get_current_user(
             email=current_user["email"],
             full_name=current_user["full_name"],
             is_active=current_user["is_active"],
+            user_type=current_user.get("user_type", "normal"),
+            influencer_code=current_user.get("influencer_code"),
         )
     except HTTPException:
         raise

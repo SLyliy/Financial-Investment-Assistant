@@ -30,6 +30,8 @@ const PaymentSuccess = () => {
   }, [searchParams, location.state]);
 
   const verifyPaymentSession = async (sessionId) => {
+
+
     try {
       const token = localStorage.getItem('cryptoai_access_token') || 
                     localStorage.getItem('access_token');
@@ -49,9 +51,31 @@ const PaymentSuccess = () => {
       });
       
       if (response.ok) {
-        const data = await response.json();
-        setSessionData(data);
-      } else {
+  const data = await response.json();
+  setSessionData(data);
+
+
+console.log("🟣 FULL SESSION DATA FROM BACKEND:", data);
+console.log("🟣 INFLUENCER CODE FIELD:", data.influencer_code);
+
+  // ===== COMMISSION TRIGGER =====
+  await fetch(joinUrl(apiBaseUrl, "/api/billing/record-purchase"), {
+    method: "POST",
+    credentials: "include",
+    headers: {
+      "Authorization": `Bearer ${token}`,
+      "Content-Type": "application/json"
+    },
+    body: JSON.stringify({
+      provider: "stripe",
+      provider_payment_id: data.transaction_id,
+      amount_cents: data.amount || 1999,
+      currency: "USD"
+    })
+  });
+}
+      
+      else {
         console.error('Failed to verify session:', response.status);
       }
     } catch (error) {
