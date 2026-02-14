@@ -33,7 +33,7 @@ stripe.api_key = os.getenv('STRIPE_SECRET_KEY')
 OTP_IDP_SECRET = os.getenv("OTP_IDP_SECRET", os.getenv("SECRET_KEY", ""))
 OTP_IDP_ISSUER = os.getenv("OTP_IDP_ISSUER", "safeguard-otp")
 OTP_IDP_AUDIENCE = os.getenv("OTP_IDP_AUDIENCE", "safeguard-app")
-# 创建从 Bearer Token 获取用户的函数
+
 async def get_current_user_from_bearer(
     credentials: HTTPAuthorizationCredentials = Depends(security)
 ) -> dict:
@@ -1645,7 +1645,7 @@ async def create_paypal_order(
     request: Request,
     current_user: dict = Depends(get_current_user_from_bearer)
 ):
-    """创建 PayPal 订单"""
+    """create PayPal order"""
     try:
         body = await request.json()
         plan_key = body.get("plan_key")
