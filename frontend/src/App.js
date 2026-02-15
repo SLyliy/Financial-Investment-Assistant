@@ -1,7 +1,7 @@
 import React from 'react';
 import { BrowserRouter as Router, Routes, Route, Navigate, useLocation } from 'react-router-dom';
 import { AuthProvider } from './context/AuthContext';
-import { CryptoDataProvider } from './context/CryptoDataContext';
+import { CryptoDataProvider } from './context/CryptoDataContext'; 
 import { ThemeProvider } from './components/theme-provider';
 import Navbar from './components/Navbar';
 import Footer from './components/Footer';
@@ -24,13 +24,19 @@ import Userguide from './pages/Userguide';
 import LandingChat_new from './pages/LandingChat_new';
 import PaymentSuccess from './pages/PaymentSuccess.jsx';
 import PaymentCancel from './pages/PaymentCancel.jsx';
+
 function AppShell() {
   const location = useLocation();
   const path = location?.pathname || '/';
+  
+  // Logic to hide AI Chatbot button on certain pages
   const hideAI = path.startsWith('/research') || path.startsWith('/ai-chat');
 
+  // Logic to hide Footer on full-screen chat pages
+  const hideFooter = path === '/landing-chat' || path === '/ai-chat';
+
   return (
-    <div className="min-h-screen bg-background font-sans antialiased">
+    <div className="min-h-screen bg-background font-sans antialiased flex flex-col">
       <Navbar />
       <main className="flex-1 py-[64px] px-4">
         <Routes>
@@ -72,8 +78,11 @@ function AppShell() {
           <Route path="/payment/cancel" element={<PaymentCancel />} />
         </Routes>
       </main>
+      
       {!hideAI && <AIChatbot />}
-      <Footer />
+      
+      {/* Conditionally render Footer */}
+      {!hideFooter && <Footer />}
     </div>
   );
 }
