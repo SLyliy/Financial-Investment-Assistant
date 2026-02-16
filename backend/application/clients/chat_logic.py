@@ -10,13 +10,13 @@ from typing import Any, Dict, List, Optional
 # ASSET DEFINITIONS
 # ----------------------------------------
 ALL_ASSETS = [
-    # Internal flow note.
+    # Core 5 assets displayed in Response1.1 as quick selection chips.
     {"key": "gold", "label": "Gold", "ticker": "XAU/USD", "market": "futures", "icon": "G"},
     {"key": "bitcoin", "label": "Bitcoin", "ticker": "BTC", "market": "crypto", "icon": "B"},
     {"key": "ethereum", "label": "Ethereum", "ticker": "ETH", "market": "crypto", "icon": "E"},
     {"key": "us stocks", "label": "US Stocks", "ticker": "GOOGL", "market": "stocks", "icon": "S"},
     {"key": "indices", "label": "Indices", "ticker": "SPY", "market": "stocks", "icon": "I"},
-    # Internal flow note.
+    # Additional assets for future scaling; append new assets directly here.
     {"key": "00 token", "label": "00 Token - United States dollar", "ticker": "X:00USD", "market": "crypto"},
     {"key": "1inch", "label": "1inch - United States dollar", "ticker": "X:1INCHUSD", "market": "crypto"},
     {"key": "agilent", "label": "Agilent Technologies Inc.", "ticker": "A", "market": "stocks"},
@@ -26,7 +26,7 @@ ALL_ASSETS = [
     {"key": "aed-bhd", "label": "United Arab Emirates dirham - Bahraini dinar", "ticker": "C:AEDBHD", "market": "forex"},
 ]
 
-# Internal flow note.
+# Chip list used for ambiguous prompts; intentionally limited to the first 5 core assets.
 ASSET_CHIPS = [
     {"key": a["key"], "label": a["label"], "icon": a.get("icon", "")}
     for a in ALL_ASSETS[:5]
@@ -80,7 +80,7 @@ SOCIAL_EXPLANATION_TEMPLATES = [
     "Here, Safeguard relies on a score designed to help interpret social media activity more clearly.",
 ]
 
-# Internal flow note.
+# Response3 transition text options (social context -> news context).
 RESPONSE3_NEWS_TRANSITION_OPTIONS = [
     # Option 1 (Most regulator-friendly)
     "This score reflects the general market sentiment. Let's now review the news that is shaping this sentiment together.",
@@ -98,7 +98,7 @@ RESPONSE3_NEWS_TRANSITION_OPTIONS = [
     "Let's now review the news driving this sentiment together.",
 ]
 
-# Internal flow note.
+# Response4 prompt options for exploring more after the news step.
 RESPONSE4_ASK_LOGIN_OPTIONS = [
     "Want to explore more tools and insights? I can take you to the Dashboard.",
     "Ready to dig deeper? Let's jump to the Dashboard for more views.",
@@ -106,7 +106,7 @@ RESPONSE4_ASK_LOGIN_OPTIONS = [
     "We can continue to the Dashboard to explore more insights. Want to go?",
 ]
 
-# Internal flow note.
+# Response4.1 options when the user declines login/exploration.
 RESPONSE4_1_OTHER_FEATURES_OPTIONS = [
     "No problem! Would you like to explore other features instead? You can check out the Dashboard for a comprehensive market overview.",
     "That's okay! Feel free to explore our Dashboard for real-time market data, or ask me about another asset.",
@@ -114,12 +114,12 @@ RESPONSE4_1_OTHER_FEATURES_OPTIONS = [
     "Understood! Would you like to visit the Dashboard for more market insights, or ask about a different topic?",
 ]
 
-# Internal flow note.
+# Alternate feature chips shown in Response4.1.
 OTHER_FEATURE_CHIPS = [
-    {"key": "dashboard", "label": "Go to Homepage", "icon": "📊", "action": "navigate", "path": "/"},
-    {"key": "calendar", "label": "View Calendar", "icon": "📅", "action": "navigate", "path": "/calendar"},
-    {"key": "new_asset", "label": "Ask about another asset", "icon": "🔄", "action": "restart"},
-    {"key": "ai_chat", "label": "Try AI Chat", "icon": "🤖", "action": "navigate", "path": "/ai-chat"},
+    {"key": "dashboard", "label": "Go to Homepage", "icon": "home", "action": "navigate", "path": "/"},
+    {"key": "calendar", "label": "View Calendar", "icon": "calendar", "action": "navigate", "path": "/calendar"},
+    {"key": "new_asset", "label": "Ask about another asset", "icon": "restart", "action": "restart"},
+    {"key": "ai_chat", "label": "Try AI Chat", "icon": "chat", "action": "navigate", "path": "/ai-chat"},
 ]
 
 # ----------------------------------------
@@ -144,7 +144,7 @@ def _ambiguous_or_unstructured_(text: str) -> bool:
 
 def _extract_asset(text: str) -> Optional[str]:
     lowered = _normalize(text)
-    # Internal flow note.
+    # First pass: exact key/label/ticker match across ALL_ASSETS.
     for a in ALL_ASSETS:
         key = (a.get("key") or "").lower()
         label = (a.get("label") or "").lower()
@@ -163,7 +163,7 @@ def _extract_asset(text: str) -> Optional[str]:
         diff = sum(x != y for x, y in zip(a, b))
         return diff <= 2
 
-    # Internal flow note.
+    # Second pass: small fuzzy match for typo tolerance on key/label.
     for a in ALL_ASSETS:
         if similar(lowered, (a.get("key") or "").lower()) or similar(lowered, (a.get("label") or "").lower()):
             return a["label"]
@@ -182,7 +182,7 @@ def _infer_stage_from_history(messages: List[Dict[str, str]]) -> str:
     """
     assistant_msgs = [m for m in messages if m.get("role") == "assistant"]
     
-    # Internal flow note.
+    # Debug trace: print the last 3 messages to understand stage transitions.
     print(f"[DEBUG] Last 3 messages:")
     for m in messages[-3:]:
         role = m.get("role", "unknown")
@@ -198,7 +198,7 @@ def _infer_stage_from_history(messages: List[Dict[str, str]]) -> str:
     
     print(f"[DEBUG] Last assistant message (normalized): {last_a[:100]}")
 
-    # Internal flow note.
+    # Stage detector: keywords indicating user is browsing alternate features.
     other_features_keywords = [
         "explore other features",
         "check out the dashboard",
@@ -210,7 +210,7 @@ def _infer_stage_from_history(messages: List[Dict[str, str]]) -> str:
         print(f"[DEBUG] Detected stage: OTHER_FEATURES")
         return "OTHER_FEATURES"
 
-    # Internal flow note.
+    # Stage detector: keywords indicating login/dashboard exploration intent.
     login_keywords = [
         "explore more",
         "jump to the dashboard",
@@ -222,7 +222,7 @@ def _infer_stage_from_history(messages: List[Dict[str, str]]) -> str:
         print(f"[DEBUG] Detected stage: ASK_LOGIN")
         return "ASK_LOGIN"
 
-    # Internal flow note.
+    # Stage detector: keywords indicating transition to news.
     news_keywords = [
         "review the news driving this sentiment",
         "let's quickly review the news together",
@@ -237,8 +237,8 @@ def _infer_stage_from_history(messages: List[Dict[str, str]]) -> str:
         print(f"[DEBUG] Detected stage: TO_NEWS")
         return "TO_NEWS"
 
-    # Internal flow note.
-    # Internal flow note.
+    # Stage detector: keywords indicating social context summary state.
+    # If previous assistant message was social context, accept continuation prompts as SOCIAL_CONTEXT.
     social_keywords = [
         "social environment around",
         "social media score",
@@ -249,16 +249,16 @@ def _infer_stage_from_history(messages: List[Dict[str, str]]) -> str:
         "would you like to continue",  # current front-end follow-up prompt
     ]
     
-    # Internal flow note.
+    # Fallback check on the latest assistant message for social context keywords.
     if len(assistant_msgs) >= 2:
         second_last = _normalize(assistant_msgs[-2].get("content", "") or "")
         if any(kw in second_last for kw in social_keywords):
-            # Internal flow note.
+    # Scan user messages from newest to oldest for explicit asset mentions.
             if "ready to see the news" in last_a or "shall we take one more step" in last_a:
                 print(f"[DEBUG] Detected stage: SOCIAL_CONTEXT (from continuation prompt)")
                 return "SOCIAL_CONTEXT"
     
-    # Internal flow note.
+    # Fallback: infer asset from assistant social-context sentence patterns.
     if any(kw in last_a for kw in social_keywords):
         print(f"[DEBUG] Detected stage: SOCIAL_CONTEXT")
         return "SOCIAL_CONTEXT"
@@ -276,7 +276,7 @@ def _infer_last_asset_from_history(messages: List[Dict[str, str]]) -> Optional[s
     """
     Extract the most recently referenced asset from message history.
     """
-    # Internal flow note.
+    # Prefer normalized label mapping first.
     for m in reversed(messages):
         content = m.get("content", "") or ""
         asset = _extract_asset(content)
@@ -284,7 +284,7 @@ def _infer_last_asset_from_history(messages: List[Dict[str, str]]) -> Optional[s
             print(f"[DEBUG] Found asset from user message: {asset}")
             return asset
 
-    # Internal flow note.
+    # Fallback to ticker mapping (skip very short tokens to reduce false positives).
     assistant_msgs = [m for m in messages if m.get("role") == "assistant"]
     for m in reversed(assistant_msgs):
         txt = m.get("content", "") or ""
@@ -324,7 +324,7 @@ def _build_response1(unclear: bool, add_continue: bool = False, asset: Optional[
     if unclear:
         payload["assets"] = ASSET_CHIPS
     if add_continue:
-        chip: Dict[str, Any] = {"label": "Continue", "icon": "→"}
+        chip: Dict[str, Any] = {"label": "Continue", "icon": "->"}
         if asset:
             chip["action"] = "continue_asset"
             chip["asset"] = asset
@@ -348,12 +348,12 @@ def _asset_to_ticker(asset: str) -> str:
         return ""
 
     lowered = raw.lower().strip()
-    # Internal flow note.
+    # Primary path: canonical label/key mapping (most stable for UI-selected assets).
     mapped = _ASSET_LABEL_TO_TICKER.get(lowered)
     if mapped:
         return mapped.upper()
 
-    # Internal flow note.
+    # Secondary path: direct ticker lookup for inputs like "btc" or "xauusd".
     if len(lowered) >= 2:
         info = _ASSET_MAPS.get("by_ticker", {}).get(lowered)
         if info and info.get("ticker"):
@@ -376,7 +376,7 @@ def _asset_to_ticker(asset: str) -> str:
 
 def _asset_to_market(asset: str) -> str:
     lowered = (asset or "").strip().lower()
-    # Internal flow note.
+    # Keep market inference aligned with the same lookup order used by ticker resolution.
     if lowered in _ASSET_LABEL_TO_MARKET:
         return _ASSET_LABEL_TO_MARKET[lowered]
     if len(lowered) >= 2:
@@ -740,7 +740,6 @@ def _build_response2(asset: str, include_news: bool = False) -> Dict[str, Any]:
     return payload
 
 
-# Internal flow note.
 def _build_response3_to_news(asset: Optional[str]) -> Dict[str, Any]:
     """
     Build Response3: transition from social context to related news.
@@ -754,7 +753,7 @@ def _build_response3_to_news(asset: Optional[str]) -> Dict[str, Any]:
     Returns:
         Response payload for the news transition step.
     """
-    # Internal flow note.
+    # Keep transition wording randomized so repeated conversations feel less robotic.
     msg = random.choice(RESPONSE3_NEWS_TRANSITION_OPTIONS)
     
     payload: Dict[str, Any] = {
@@ -764,7 +763,7 @@ def _build_response3_to_news(asset: Optional[str]) -> Dict[str, Any]:
         "reply": msg,
     }
     
-    # Internal flow note.
+    # Include asset-scoped news when context exists; this keeps Response3 actionable.
     if asset:
         payload["asset"] = asset
         news_items = _extract_recent_news(asset, limit=3)
@@ -776,7 +775,6 @@ def _build_response3_to_news(asset: Optional[str]) -> Dict[str, Any]:
     return payload
 
 
-# Internal flow note.
 def _build_response4_ask_login(asset: Optional[str]) -> Dict[str, Any]:
     """
     Build Response4: ask whether the user wants to continue exploring.
@@ -803,11 +801,11 @@ def _build_response4_ask_login(asset: Optional[str]) -> Dict[str, Any]:
             {
                 "key": "go_dashboard",
                 "label": "Go to Dashboard",
-                "icon": "✓",
+                "icon": "check",
                 "action": "navigate",
                 "path": _asset_to_route(target_asset),
             },
-            {"key": "maybe_later", "label": "Maybe Later", "icon": "✗", "action": "continue"},
+            {"key": "maybe_later", "label": "Maybe Later", "icon": "x", "action": "continue"},
         ],
     }
     
@@ -816,7 +814,6 @@ def _build_response4_ask_login(asset: Optional[str]) -> Dict[str, Any]:
     return payload
 
 
-# Internal flow note.
 def _build_response4_1_other_features(asset: Optional[str]) -> Dict[str, Any]:
     """
     Build Response4.1: provide alternatives when login is declined.
@@ -851,7 +848,12 @@ def _build_response4_1_other_features(asset: Optional[str]) -> Dict[str, Any]:
 # ----------------------------------------
 def generate_chat_reply_new(messages: List[Dict[str, str]]) -> Optional[Dict[str, Any]]:
     """
-    State machine routing
+    Rule-based state machine for landing chat.
+
+    Extension points:
+    - Add new stages in `_infer_stage_from_history`.
+    - Add new response builders and route them here.
+    - Keep fallback branches explicit to avoid ambiguous transitions.
     """
     if not messages:
         return _build_response1(unclear=True)
