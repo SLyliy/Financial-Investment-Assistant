@@ -1,4 +1,4 @@
-import { getApiBaseUrl, joinUrl } from './apiBaseUrl';
+﻿import { getApiBaseUrl, joinUrl } from './apiBaseUrl';
 
 const API_BASE_URL = getApiBaseUrl();
 
@@ -29,7 +29,7 @@ const request = async (path) => {
 
 export const marketShakeService = {
   getSummary() {
-    return request('/api/market-shake/summary');
+    return request('/market-shake/summary');
   },
 
   getEvents({
@@ -52,8 +52,11 @@ export const marketShakeService = {
       query.combinedBaseline = combinedBaseline;
     }
     const params = new URLSearchParams(query);
-    return request(`/api/market-shake/events?${params.toString()}`);
+    return request(`/market-shake/events?${params.toString()}`);
   },
 };
 
 export default marketShakeService;
+
+
+

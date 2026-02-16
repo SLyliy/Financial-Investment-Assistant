@@ -1,4 +1,4 @@
-version: "3.9"
+﻿version: "3.9"
 
 services:
   db:
@@ -40,8 +40,11 @@ services:
       - "8000:8000"
     env_file:
       - .env
+    environment:
+      - MARKET_SHAKE_CSV_DIR=/app/data/csv
     volumes:
       - ./backend:/app
+      - ./data:/app/data:ro
 
   frontend:
     build:

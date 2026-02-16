@@ -1,4 +1,4 @@
-services:
+﻿services:
   db:
     image: timescale/timescaledb:latest-pg17
     restart: always
@@ -40,8 +40,10 @@ services:
       - .env
     environment:
       - OTP_DEV_MODE=true
+      - MARKET_SHAKE_CSV_DIR=/app/data/csv
     volumes:
       - ./backend:/app
+      - ./data:/app/data:ro
     depends_on:
       db:
         condition: service_healthy
@@ -106,3 +108,4 @@ services:
 volumes:
   pgdata:
   ollama_data:
+
