@@ -10,13 +10,13 @@ from typing import Any, Dict, List, Optional
 # ASSET DEFINITIONS
 # ----------------------------------------
 ALL_ASSETS = [
-    # 预设 5 个（用于 Response1.1 的按钮）
+    # Internal flow note.
     {"key": "gold", "label": "Gold", "ticker": "XAU/USD", "market": "futures", "icon": "G"},
     {"key": "bitcoin", "label": "Bitcoin", "ticker": "BTC", "market": "crypto", "icon": "B"},
     {"key": "ethereum", "label": "Ethereum", "ticker": "ETH", "market": "crypto", "icon": "E"},
     {"key": "us stocks", "label": "US Stocks", "ticker": "GOOGL", "market": "stocks", "icon": "S"},
     {"key": "indices", "label": "Indices", "ticker": "SPY", "market": "stocks", "icon": "I"},
-    # Expand assets - 可扩展资产（示例，后续可在此列表直接新增）
+    # Internal flow note.
     {"key": "00 token", "label": "00 Token - United States dollar", "ticker": "X:00USD", "market": "crypto"},
     {"key": "1inch", "label": "1inch - United States dollar", "ticker": "X:1INCHUSD", "market": "crypto"},
     {"key": "agilent", "label": "Agilent Technologies Inc.", "ticker": "A", "market": "stocks"},
@@ -26,7 +26,7 @@ ALL_ASSETS = [
     {"key": "aed-bhd", "label": "United Arab Emirates dirham - Bahraini dinar", "ticker": "C:AEDBHD", "market": "forex"},
 ]
 
-# 用户模糊输入时用于按钮的列表（保持预设 5 个）
+# Internal flow note.
 ASSET_CHIPS = [
     {"key": a["key"], "label": a["label"], "icon": a.get("icon", "")}
     for a in ALL_ASSETS[:5]
@@ -80,7 +80,7 @@ SOCIAL_EXPLANATION_TEMPLATES = [
     "Here, Safeguard relies on a score designed to help interpret social media activity more clearly.",
 ]
 
-# Response3 新闻过渡选项
+# Internal flow note.
 RESPONSE3_NEWS_TRANSITION_OPTIONS = [
     # Option 1 (Most regulator-friendly)
     "This score reflects the general market sentiment. Let's now review the news that is shaping this sentiment together.",
@@ -98,7 +98,7 @@ RESPONSE3_NEWS_TRANSITION_OPTIONS = [
     "Let's now review the news driving this sentiment together.",
 ]
 
-# Response4: 询问用户是否要探索更多
+# Internal flow note.
 RESPONSE4_ASK_LOGIN_OPTIONS = [
     "Want to explore more tools and insights? I can take you to the Dashboard.",
     "Ready to dig deeper? Let's jump to the Dashboard for more views.",
@@ -106,7 +106,7 @@ RESPONSE4_ASK_LOGIN_OPTIONS = [
     "We can continue to the Dashboard to explore more insights. Want to go?",
 ]
 
-# 🔥 Response4.1: 用户选择否后，询问是否要使用其他功能
+# Internal flow note.
 RESPONSE4_1_OTHER_FEATURES_OPTIONS = [
     "No problem! Would you like to explore other features instead? You can check out the Dashboard for a comprehensive market overview.",
     "That's okay! Feel free to explore our Dashboard for real-time market data, or ask me about another asset.",
@@ -114,7 +114,7 @@ RESPONSE4_1_OTHER_FEATURES_OPTIONS = [
     "Understood! Would you like to visit the Dashboard for more market insights, or ask about a different topic?",
 ]
 
-# 🔥 其他功能选项
+# Internal flow note.
 OTHER_FEATURE_CHIPS = [
     {"key": "dashboard", "label": "Go to Homepage", "icon": "📊", "action": "navigate", "path": "/"},
     {"key": "calendar", "label": "View Calendar", "icon": "📅", "action": "navigate", "path": "/calendar"},
@@ -144,7 +144,7 @@ def _ambiguous_or_unstructured_(text: str) -> bool:
 
 def _extract_asset(text: str) -> Optional[str]:
     lowered = _normalize(text)
-    # 先在全部资产中查找（精确匹配 key/label/ticker）
+    # Internal flow note.
     for a in ALL_ASSETS:
         key = (a.get("key") or "").lower()
         label = (a.get("label") or "").lower()
@@ -163,7 +163,7 @@ def _extract_asset(text: str) -> Optional[str]:
         diff = sum(x != y for x, y in zip(a, b))
         return diff <= 2
 
-    # 模糊匹配（key/label）
+    # Internal flow note.
     for a in ALL_ASSETS:
         if similar(lowered, (a.get("key") or "").lower()) or similar(lowered, (a.get("label") or "").lower()):
             return a["label"]
@@ -173,16 +173,16 @@ def _extract_asset(text: str) -> Optional[str]:
 
 def _infer_stage_from_history(messages: List[Dict[str, str]]) -> str:
     """
-    🔥 改进版：基于消息历史推断当前阶段
-    
-    关键修复：
-    1. 检查最后的 assistant 消息类型（如果存在）
-    2. 按优先级从高到低匹配关键词
-    3. 添加更多诊断日志
+    Infer the current conversation stage from assistant history.
+
+    Priority model:
+    1. Inspect the latest assistant messages for explicit stage signals.
+    2. Match keywords with stage-specific precedence.
+    3. Keep verbose debug output to simplify flow troubleshooting.
     """
     assistant_msgs = [m for m in messages if m.get("role") == "assistant"]
     
-    # 🔥 新增：打印最后 3 条消息用于调试
+    # Internal flow note.
     print(f"[DEBUG] Last 3 messages:")
     for m in messages[-3:]:
         role = m.get("role", "unknown")
@@ -198,7 +198,7 @@ def _infer_stage_from_history(messages: List[Dict[str, str]]) -> str:
     
     print(f"[DEBUG] Last assistant message (normalized): {last_a[:100]}")
 
-    # 🔥 3. Response4.1 - 其他功能询问
+    # Internal flow note.
     other_features_keywords = [
         "explore other features",
         "check out the dashboard",
@@ -210,7 +210,7 @@ def _infer_stage_from_history(messages: List[Dict[str, str]]) -> str:
         print(f"[DEBUG] Detected stage: OTHER_FEATURES")
         return "OTHER_FEATURES"
 
-    # 🔥 4. Response4 - Explore more/Dashboard
+    # Internal flow note.
     login_keywords = [
         "explore more",
         "jump to the dashboard",
@@ -222,7 +222,7 @@ def _infer_stage_from_history(messages: List[Dict[str, str]]) -> str:
         print(f"[DEBUG] Detected stage: ASK_LOGIN")
         return "ASK_LOGIN"
 
-    # 6. 🔥 Response3 - 新闻过渡
+    # Internal flow note.
     news_keywords = [
         "review the news driving this sentiment",
         "let's quickly review the news together",
@@ -230,15 +230,15 @@ def _infer_stage_from_history(messages: List[Dict[str, str]]) -> str:
         "shall we complete that framework by reviewing",
         "market sentiment appears to be forming",
         "this score reflects the general market sentiment",
-        "browse through the articles",  # 前端 Response3 后添加的跟进消息
-        "click continue when you're ready to proceed"  # 前端 Response3 后添加的跟进消息
+        "browse through the articles",  # Frontend follow-up phrase after Response3
+        "click continue when you're ready to proceed"  # Frontend follow-up phrase after Response3
     ]
     if any(keyword in last_a for keyword in news_keywords):
         print(f"[DEBUG] Detected stage: TO_NEWS")
         return "TO_NEWS"
 
-    # 7. 🔥 Response2 - Social Context（关键修复）
-    # 检查多个可能的标识符
+    # Internal flow note.
+    # Internal flow note.
     social_keywords = [
         "social environment around",
         "social media score",
@@ -249,16 +249,16 @@ def _infer_stage_from_history(messages: List[Dict[str, str]]) -> str:
         "would you like to continue",  # current front-end follow-up prompt
     ]
     
-    # 🔥 新增：检查倒数第二条消息是否是 Response2
+    # Internal flow note.
     if len(assistant_msgs) >= 2:
         second_last = _normalize(assistant_msgs[-2].get("content", "") or "")
         if any(kw in second_last for kw in social_keywords):
-            # 如果倒数第二条是 Response2，检查最后一条是否是 "Continue" 提示
+            # Internal flow note.
             if "ready to see the news" in last_a or "shall we take one more step" in last_a:
                 print(f"[DEBUG] Detected stage: SOCIAL_CONTEXT (from continuation prompt)")
                 return "SOCIAL_CONTEXT"
     
-    # 检查最后一条消息
+    # Internal flow note.
     if any(kw in last_a for kw in social_keywords):
         print(f"[DEBUG] Detected stage: SOCIAL_CONTEXT")
         return "SOCIAL_CONTEXT"
@@ -274,9 +274,9 @@ def _infer_stage_from_history(messages: List[Dict[str, str]]) -> str:
 
 def _infer_last_asset_from_history(messages: List[Dict[str, str]]) -> Optional[str]:
     """
-    从消息历史中提取最近提到的资产
+    Extract the most recently referenced asset from message history.
     """
-    # 1) 从用户消息中查找
+    # Internal flow note.
     for m in reversed(messages):
         content = m.get("content", "") or ""
         asset = _extract_asset(content)
@@ -284,7 +284,7 @@ def _infer_last_asset_from_history(messages: List[Dict[str, str]]) -> Optional[s
             print(f"[DEBUG] Found asset from user message: {asset}")
             return asset
 
-    # 2) 从 assistant 的 Response2 中提取
+    # Internal flow note.
     assistant_msgs = [m for m in messages if m.get("role") == "assistant"]
     for m in reversed(assistant_msgs):
         txt = m.get("content", "") or ""
@@ -348,12 +348,12 @@ def _asset_to_ticker(asset: str) -> str:
         return ""
 
     lowered = raw.lower().strip()
-    # 先按标签映射
+    # Internal flow note.
     mapped = _ASSET_LABEL_TO_TICKER.get(lowered)
     if mapped:
         return mapped.upper()
 
-    # 再按 ticker 直接反查（跳过长度 <2 的短 ticker，避免误匹配）
+    # Internal flow note.
     if len(lowered) >= 2:
         info = _ASSET_MAPS.get("by_ticker", {}).get(lowered)
         if info and info.get("ticker"):
@@ -376,7 +376,7 @@ def _asset_to_ticker(asset: str) -> str:
 
 def _asset_to_market(asset: str) -> str:
     lowered = (asset or "").strip().lower()
-    # 优先按标签，再按 ticker 反查
+    # Internal flow note.
     if lowered in _ASSET_LABEL_TO_MARKET:
         return _ASSET_LABEL_TO_MARKET[lowered]
     if len(lowered) >= 2:
@@ -740,35 +740,31 @@ def _build_response2(asset: str, include_news: bool = False) -> Dict[str, Any]:
     return payload
 
 
-# 🔥 Response3: 从社交环境过渡到新闻展示（您负责的核心功能）
+# Internal flow note.
 def _build_response3_to_news(asset: Optional[str]) -> Dict[str, Any]:
     """
-    构建 Response3：从 Social Context 过渡到新闻展示
-    
-    前端会根据 type="response3_transition_to_news" 展示新闻（对话气泡）
-    
+    Build Response3: transition from social context to related news.
+
+    Frontend behavior: when `type` is `response3_transition_to_news`,
+    the client renders news-focused follow-up content.
+
     Args:
-        asset: 当前讨论的资产名称（例如 "Bitcoin", "Gold"）
-        
+        asset: Current asset label, e.g. "Bitcoin" or "Gold".
+
     Returns:
-        {
-            "success": True,
-            "type": "response3_transition_to_news",
-            "reply": "Let's now review the news...",
-            "asset": "Bitcoin"
-        }
+        Response payload for the news transition step.
     """
-    # 🔥 随机选择一个过渡文本（5个选项）
+    # Internal flow note.
     msg = random.choice(RESPONSE3_NEWS_TRANSITION_OPTIONS)
     
     payload: Dict[str, Any] = {
         "success": True,
         "source": "rule_based_v1",
-        "type": "response3_transition_to_news",  # 🔥 前端识别标志
+        "type": "response3_transition_to_news",  # Frontend stage discriminator
         "reply": msg,
     }
     
-    # 传递资产信息给前端
+    # Internal flow note.
     if asset:
         payload["asset"] = asset
         news_items = _extract_recent_news(asset, limit=3)
@@ -780,18 +776,19 @@ def _build_response3_to_news(asset: Optional[str]) -> Dict[str, Any]:
     return payload
 
 
-# 🔥 Response4: 询问用户是否要探索更多
+# Internal flow note.
 def _build_response4_ask_login(asset: Optional[str]) -> Dict[str, Any]:
     """
-    构建 Response4：新闻展示后询问用户是否要继续探索
-    
-    前端会根据 type="response4_ask_login" 显示探索询问和 Yes/No 按钮
-    
+    Build Response4: ask whether the user wants to continue exploring.
+
+    Frontend behavior: `type=response4_ask_login` renders exploration
+    options with Yes/No style actions.
+
     Args:
-        asset: 当前讨论的资产名称
-        
+        asset: Current asset label in context.
+
     Returns:
-        包含探索询问和操作按钮的响应
+        Response payload including CTA actions.
     """
     msg = random.choice(RESPONSE4_ASK_LOGIN_OPTIONS)
     target_asset = asset or "Gold"
@@ -819,18 +816,19 @@ def _build_response4_ask_login(asset: Optional[str]) -> Dict[str, Any]:
     return payload
 
 
-# 🔥 Response4.1: 用户选择不登录后，询问是否要使用其他功能
+# Internal flow note.
 def _build_response4_1_other_features(asset: Optional[str]) -> Dict[str, Any]:
     """
-    构建 Response4.1：用户选择不登录后，提供其他功能选项
-    
-    前端会根据 type="response4_1_other_features" 显示其他功能选项
-    
+    Build Response4.1: provide alternatives when login is declined.
+
+    Frontend behavior: `type=response4_1_other_features` renders
+    a set of alternative feature chips.
+
     Args:
-        asset: 当前讨论的资产名称
-        
+        asset: Current asset label in context.
+
     Returns:
-        包含其他功能选项的响应
+        Response payload with alternative actions.
     """
     msg = random.choice(RESPONSE4_1_OTHER_FEATURES_OPTIONS)
     
@@ -871,7 +869,7 @@ def generate_chat_reply_new(messages: List[Dict[str, str]]) -> Optional[Dict[str
 
     print(f"[DEBUG] Stage: {stage}, Last message: '{last_msg}', Asset: {asset}, Last asset: {last_asset}")
 
-    # 首轮阶段的 continue 处理：仅在起始阶段（Home/Need Tag）且有资产时触发，直接进入 Response2（社交卡+score）
+    # Handle early-stage continue: only route to Response2 when asset context exists.
     if (
         stage in ["HOME_INIT", "NEED_TAG"]
         and _normalize(last_msg) in ["continue", "next", "go", "yes", "proceed", "let's go", "okay", "ok"]
@@ -879,7 +877,7 @@ def generate_chat_reply_new(messages: List[Dict[str, str]]) -> Optional[Dict[str
     ):
         return _build_response2(last_asset, include_news=False)
 
-    # 第一次用户输入
+    # First user-turn routing.
     if is_first_user_turn:
         if asset:
             return _build_response1(unclear=False, add_continue=True, asset=asset)
@@ -887,8 +885,8 @@ def generate_chat_reply_new(messages: List[Dict[str, str]]) -> Optional[Dict[str
             return _build_response1(unclear=True)
         return _build_response1(unclear=True)
 
-    # 关键修复：在特定阶段优先处理 yes/no 回复，避免被误识别为资产
-    # ASK_LOGIN 阶段的 yes/no 处理
+    # Prioritize yes/no handling in stage-sensitive flows to avoid false asset matches.
+    # ASK_LOGIN stage yes/no handling.
     if stage == "ASK_LOGIN":
         if _is_affirm(last_msg):
             target_asset = asset or last_asset or _infer_last_asset_from_history(messages)
@@ -903,27 +901,27 @@ def generate_chat_reply_new(messages: List[Dict[str, str]]) -> Optional[Dict[str
         if _is_decline(last_msg):
             print(f"[DEBUG] User declined login, showing other features for asset: {last_asset}")
             return _build_response4_1_other_features(last_asset)
-        # 如果不是 yes/no，检查是否是资产（继续下面的逻辑）
+        # If input is not yes/no, continue with asset detection below.
 
-    # 🔥 用户提供了新资产，直接跳转到 Response2
-    # 但要排除简单的肯定/否定回复被误识别的情况
+    # If the user provided a new asset, route directly to Response2.
+    # Exclude short affirmative/negative replies from asset routing.
     if asset and not _is_affirm(last_msg) and not _is_decline(last_msg):
         return _build_response2(asset)
 
-    # 初始阶段
+    # Initial-stage fallback behavior.
     if stage in ["HOME_INIT", "NEED_TAG"]:
         if _ambiguous_or_unstructured_(last_msg) or len(_normalize(last_msg).split()) <= 3:
             return _build_response1(unclear=True)
         return _build_response1(unclear=True)
 
-    # 🔥 Response2 之后 → Response3
+    # Response2 -> Response3 transition handling.
     if stage == "SOCIAL_CONTEXT":
-        # 检查是否是继续命令
+        # Check for explicit continue intent.
         if _normalize(last_msg) in ["continue", "next", "go", "yes", "show news", "proceed", "let's go", "okay", "ok"]:
             print(f"[DEBUG] Transitioning to Response3 for asset: {last_asset}")
             return _build_response3_to_news(last_asset)
         
-        # 等待用户确认
+        # Wait for explicit user confirmation.
         return {
             "success": True,
             "source": "rule_based_v1",
@@ -932,15 +930,15 @@ def generate_chat_reply_new(messages: List[Dict[str, str]]) -> Optional[Dict[str
             "cta": True
         }
 
-    # 🔥 Response3 之后 → Response4 (询问登录)
+    # Response3 -> Response4 transition handling.
     if stage == "TO_NEWS":
-        # 用户点击 Continue 或确认后，进入 Response4 询问登录
+        # Continue command moves flow to login prompt.
         if _normalize(last_msg) in ["continue", "next", "go", "yes", "proceed", "let's go", "okay", "ok"]:
             target_asset = asset or last_asset or _infer_last_asset_from_history(messages)
             print(f"[DEBUG] After Response3, moving to Response4 (ask login) for asset: {target_asset}")
             return _build_response4_ask_login(target_asset)
         
-        # 等待用户确认
+        # Wait for explicit user confirmation.
         return {
             "success": True,
             "source": "rule_based_v1",
@@ -949,16 +947,16 @@ def generate_chat_reply_new(messages: List[Dict[str, str]]) -> Optional[Dict[str
             "cta": True
         }
 
-    # 🔥 ASK_LOGIN 阶段已在上面优先处理，这里只需要重复询问
+    # ASK_LOGIN has priority above; this branch re-prompts for non yes/no input.
     if stage == "ASK_LOGIN":
-        # 其他输入（不是 yes/no），重复询问
+        # Repeat the login exploration prompt.
         return _build_response4_ask_login(last_asset)
 
-    # 🔥 Response4.1 - 其他功能选择
+    # Response4.1: alternative feature selection flow.
     if stage == "OTHER_FEATURES":
         lowered = _normalize(last_msg)
         
-        # 用户选择去 Dashboard
+        # User chooses dashboard.
         if "dashboard" in lowered:
             return {
                 "success": True,
@@ -969,7 +967,7 @@ def generate_chat_reply_new(messages: List[Dict[str, str]]) -> Optional[Dict[str
                 "path": "/dashboard"
             }
         
-        # 用户选择询问其他资产
+        # User chooses another asset.
         if "another asset" in lowered or "new asset" in lowered or "different" in lowered:
             return {
                 "success": True,
@@ -979,7 +977,7 @@ def generate_chat_reply_new(messages: List[Dict[str, str]]) -> Optional[Dict[str
                 "assets": ASSET_CHIPS
             }
         
-        # 用户选择 AI Chat
+        # User chooses AI chat.
         if "ai chat" in lowered or "chat" in lowered:
             return {
                 "success": True,
@@ -990,7 +988,7 @@ def generate_chat_reply_new(messages: List[Dict[str, str]]) -> Optional[Dict[str
                 "path": "/ai-chat"
             }
         
-        # 其他输入，重复显示选项
+        # For other input, keep showing available options.
         return _build_response4_1_other_features(last_asset)
 
     # Fallback
