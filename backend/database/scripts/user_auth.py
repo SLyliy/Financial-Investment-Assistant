@@ -58,7 +58,7 @@ def create_access_token(data, expires_delta=None):
 # It checks if the username or email already exists, hashes the password,
 # and inserts the new user into the database.
 # Returns a success message or an error message if the operation fails.
-def user_signup(full_name, username, email, password):
+def user_signup(full_name, username, email, password, influencer_code: Optional[str] = None):
     conn = None
     cursor = None
     try:
@@ -84,15 +84,88 @@ def user_signup(full_name, username, email, password):
             print("Username or email already exists.")
             return {"success": False, "message": "Username or email already exists."}
 
+        referral_code_used = None
+        referred_influencer_id = None
+        referred_at = None
+        influencer_code_id = None
+
+        if influencer_code:
+            code = influencer_code.strip().upper()
+            cursor.execute("""
+                SELECT ic.id, ic.influencer_id, ic.is_active, i.status
+                FROM marketing.influencer_codes ic
+                JOIN marketing.influencers i ON i.id = ic.influencer_id
+                WHERE ic.code = %s
+            """, (code,))
+            row = cursor.fetchone()
+            if row and row[2] and row[3] == "active":
+                influencer_code_id = row[0]
+                referred_influencer_id = row[1]
+            else:
+                cursor.execute("""
+                    SELECT id, status
+                    FROM marketing.influencers
+                    WHERE referral_code = %s
+                """, (code,))
+                fallback = cursor.fetchone()
+                if not fallback or fallback[1] != "active":
+                    return {"success": False, "message": "Invalid influencer code."}
+                referred_influencer_id = fallback[0]
+                cursor.execute("""
+                    INSERT INTO marketing.influencer_codes (code, influencer_id, is_active)
+                    VALUES (%s, %s, TRUE)
+                    ON CONFLICT (code) DO UPDATE
+                        SET influencer_id = EXCLUDED.influencer_id
+                    RETURNING id
+                """, (code, referred_influencer_id))
+                influencer_code_id = cursor.fetchone()[0]
+
+            referral_code_used = code
+            referred_at = datetime.utcnow()
+
         # Inserting the new user into the database
         print("Inserting new user into the database...")
         cursor.execute("""
-            INSERT INTO auth.users (full_name, username, email, hashed_password, last_login_at)
-            VALUES (%s, %s, %s, %s, NOW())
+            INSERT INTO auth.users (
+                full_name,
+                username,
+                email,
+                hashed_password,
+                influencer_code,
+                referral_code_used,
+                referred_influencer_id,
+                referred_at,
+                last_login_at
+            )
+            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, NOW())
             RETURNING user_id
-        """, (full_name, username, email, hashed_password))
+        """, (
+            full_name,
+            username,
+            email,
+            hashed_password,
+            None,
+            referral_code_used,
+            referred_influencer_id,
+            referred_at
+        ))
 
         user_id = cursor.fetchone()[0] # type: ignore
+
+        if influencer_code_id:
+            cursor.execute("""
+                INSERT INTO marketing.referrals (user_id, influencer_code_id, referred_at, source)
+                VALUES (%s, %s, %s, %s)
+                ON CONFLICT (user_id) DO UPDATE
+                    SET influencer_code_id = EXCLUDED.influencer_code_id,
+                        referred_at = EXCLUDED.referred_at,
+                        source = EXCLUDED.source
+            """, (user_id, influencer_code_id, referred_at, "signup"))
+            cursor.execute("""
+                UPDATE marketing.influencer_codes
+                SET usage_count = usage_count + 1, updated_at = NOW()
+                WHERE id = %s
+            """, (influencer_code_id,))
 
         conn.commit()
         print("User signed up successfully.")

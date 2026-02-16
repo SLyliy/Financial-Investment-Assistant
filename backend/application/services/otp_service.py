@@ -2,6 +2,7 @@ import os
 import time
 import secrets
 import hashlib
+import socket
 from typing import Dict, Any
 
 import smtplib
@@ -23,6 +24,13 @@ def _get_int_env(name: str, default: int) -> int:
         return default
 
 
+def _get_bool_env(name: str, default: bool = False) -> bool:
+    value = os.getenv(name)
+    if value is None:
+        return default
+    return value.strip().lower() in {"1", "true", "yes", "on"}
+
+
 def _hash_code(email: str, code: str) -> str:
     secret = os.getenv("OTP_SECRET", os.getenv("SECRET_KEY", ""))
     raw = f"{email.lower()}::{code}::{secret}"
@@ -39,6 +47,7 @@ def _send_via_smtp(to_email: str, code: str) -> None:
     user = os.getenv("SMTP_USER")
     password = os.getenv("SMTP_PASS")
     from_email = os.getenv("SMTP_FROM") or user
+    force_ipv4 = _get_bool_env("SMTP_FORCE_IPV4", False)
 
     if not host or not user or not password or not from_email:
         raise RuntimeError("SMTP configuration missing (SMTP_HOST/SMTP_USER/SMTP_PASS/SMTP_FROM)")
@@ -52,7 +61,14 @@ def _send_via_smtp(to_email: str, code: str) -> None:
     msg["To"] = to_email
     msg.set_content(body)
 
-    with smtplib.SMTP(host, port, timeout=10) as server:
+    smtp_host = host
+    if force_ipv4:
+        infos = socket.getaddrinfo(host, port, socket.AF_INET, socket.SOCK_STREAM)
+        if not infos:
+            raise OSError("No IPv4 address found for SMTP host")
+        smtp_host = infos[0][4][0]
+
+    with smtplib.SMTP(smtp_host, port, timeout=5) as server:
         server.starttls()
         server.login(user, password)
         server.send_message(msg)
@@ -80,10 +96,18 @@ def send_otp(email: str) -> Dict[str, Any]:
         "last_sent_at": now,
     }
 
-    if os.getenv("SMTP_HOST"):
-        _send_via_smtp(email, code)
-    else:
-        raise RuntimeError("SMTP configuration missing (SMTP_HOST/SMTP_USER/SMTP_PASS/SMTP_FROM)")
+    dev_mode = _get_bool_env("OTP_DEV_MODE", False)
+    if dev_mode:
+        print(f"[OTP_DEV_MODE] OTP for {email}: {code}")
+        return {"success": True, "message": "OTP generated (dev mode).", "dev_otp": code}
+
+    try:
+        if os.getenv("SMTP_HOST"):
+            _send_via_smtp(email, code)
+        else:
+            raise RuntimeError("SMTP configuration missing (SMTP_HOST/SMTP_USER/SMTP_PASS/SMTP_FROM)")
+    except (OSError, TimeoutError, smtplib.SMTPException, RuntimeError) as exc:
+        return {"success": False, "error": "smtp_unavailable", "detail": str(exc)}
 
     return {"success": True, "message": "OTP sent successfully."}
 

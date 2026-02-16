@@ -63,12 +63,13 @@ export const paymentService = {
   /**
    * 创建 Payment Intent（✅ 新增：支持 Apple Pay / Google Pay）
    */
-  async createPaymentIntent(planKey, currency = 'usd') {
+  async createPaymentIntent(planKey, currency = 'usd', influencerCode = null) {
     try {
       console.log('💳 Creating payment intent for:', planKey);
       const response = await apiClient.post('/v1/stripe/create-payment-intent', {
         plan_key: planKey,
         currency: currency.toLowerCase(),
+        influencer_code: influencerCode,
       });
       console.log('✅ Payment Intent Response:', response.data);
       return response.data;

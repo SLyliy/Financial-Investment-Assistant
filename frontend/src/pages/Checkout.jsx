@@ -369,6 +369,7 @@ const Checkout = () => {
             currency="USD"
             planKey={planKey}
             planName={`${currentPlan.name} - ${isYearly ? 'Yearly' : 'Monthly'}`}
+            influencerCode={influencerCode}
             onExpressPaymentSuccess={handleExpressPaymentSuccess}
             onExpressPaymentError={handleExpressPaymentError}
             showExpressCheckout={true}

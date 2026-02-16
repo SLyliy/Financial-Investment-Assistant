@@ -9,7 +9,10 @@ from psycopg2.extras import RealDictCursor, Json
 from dotenv import load_dotenv
 from datetime import datetime, timedelta
 from typing import Dict, Optional
-import stripe
+try:
+    import stripe
+except Exception:  # pragma: no cover - allow app boot when stripe isn't installed
+    stripe = None
 from application.services.paypal_service import PaypalService
 
 load_dotenv()
@@ -114,7 +117,8 @@ def create_stripe_checkout_session(
     plan_key: str,
     success_url: str,
     cancel_url: str,
-    customer_email: Optional[str] = None
+    customer_email: Optional[str] = None,
+    influencer_code: Optional[str] = None
 ) -> Dict:
     """
   Create Stripe Checkout session
@@ -165,6 +169,13 @@ def create_stripe_checkout_session(
 
         line_item = {'price_data': price_data, 'quantity': 1}
 
+        metadata = {
+            'user_id': str(user_id),
+            'plan_key': plan_key
+        }
+        if influencer_code:
+            metadata['influencer_code'] = influencer_code
+
         session = stripe.checkout.Session.create(
             payment_method_types=['card'],
             line_items=[line_item],
@@ -173,10 +184,7 @@ def create_stripe_checkout_session(
             cancel_url=cancel_url,
             client_reference_id=str(user_id),
             customer_email=customer_email,
-            metadata={
-                'user_id': str(user_id),
-                'plan_key': plan_key
-            },
+            metadata=metadata,
             allow_promotion_codes=True,
             billing_address_collection='auto'
         )
@@ -647,6 +655,7 @@ def record_checkout_session(session_id: str) -> Dict:
 
         user_id = session.client_reference_id or (session.metadata or {}).get('user_id')
         plan_key = (session.metadata or {}).get('plan_key')
+        influencer_code = (session.metadata or {}).get('influencer_code')
         if not user_id or not plan_key:
             return {'success': False, 'message': 'Missing user_id or plan_key in session metadata'}
 
@@ -713,12 +722,14 @@ def record_checkout_session(session_id: str) -> Dict:
         cursor.execute("""
             INSERT INTO payments.stripe_transactions
             (user_id, subscription_id, plan_key, stripe_payment_intent_id, stripe_charge_id,
-             amount_cents, currency, status, payment_method_type, card_brand, card_last4, receipt_url, paid_at, created_at, updated_at)
-            VALUES (%s, %s, %s, %s, %s, %s, %s, 'succeeded', 'card', %s, %s, %s, NOW(), NOW(), NOW())
+             amount_cents, currency, status, payment_method_type, card_brand, card_last4, receipt_url,
+             influencer_code, paid_at, created_at, updated_at)
+            VALUES (%s, %s, %s, %s, %s, %s, %s, 'succeeded', 'card', %s, %s, %s, %s, NOW(), NOW(), NOW())
             ON CONFLICT (stripe_payment_intent_id) DO UPDATE SET
                 status = 'succeeded',
                 stripe_charge_id = EXCLUDED.stripe_charge_id,
                 receipt_url = EXCLUDED.receipt_url,
+                influencer_code = EXCLUDED.influencer_code,
                 paid_at = NOW(),
                 updated_at = NOW()
             RETURNING id
@@ -732,7 +743,8 @@ def record_checkout_session(session_id: str) -> Dict:
             currency,
             card_brand,
             card_last4,
-            receipt_url
+            receipt_url,
+            influencer_code
         ))
 
         tx_id = cursor.fetchone()['id']

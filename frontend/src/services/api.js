@@ -62,6 +62,7 @@ class ApiService {
         username: userData.username,
         email: userData.email,
         password: userData.password,
+        influencer_code: userData.influencer_code || null,
       }),
     });
 

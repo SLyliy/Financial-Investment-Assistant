@@ -111,7 +111,11 @@ export const AuthProvider = ({ children }) => {
   const sendOtp = async (email) => {
     try {
       const response = await apiService.sendOtp(email);
-      return { success: true, message: response.message || 'OTP sent' };
+      return {
+        success: response.success || response.ok,
+        message: response.message || 'OTP sent',
+        dev_otp: response.dev_otp,
+      };
     } catch (error) {
       return { success: false, message: error.message || 'Failed to send OTP' };
     }
@@ -120,7 +124,11 @@ export const AuthProvider = ({ children }) => {
   const sendSignupOtp = async (email) => {
     try {
       const response = await apiService.sendSignupOtp(email);
-      return { success: true, message: response.message || 'OTP sent' };
+      return {
+        success: response.success || response.ok,
+        message: response.message || 'OTP sent',
+        dev_otp: response.dev_otp,
+      };
     } catch (error) {
       return { success: false, message: error.message || 'Failed to send OTP' };
     }
@@ -161,9 +169,9 @@ export const AuthProvider = ({ children }) => {
     }
   };
 
-  const signup = async (email, password, name, username) => {
+  const signup = async (email, password, name, username, influencerCode) => {
     try {
-      const response = await apiService.register({ email, password, name, username });
+      const response = await apiService.register({ email, password, name, username, influencer_code: influencerCode });
       
       if (response.success) {
         const userData = {

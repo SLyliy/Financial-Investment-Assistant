@@ -10,6 +10,9 @@ import MarketSummary from '../components/MarketSummary';
 import NewsSection from '../components/NewsSection';
 import SocialSection from '../components/SocialSection';
 import WhalesTransaction from '../components/WhalesTransaction';
+import MarketShakePlaceholder from '../components/MarketShakePlaceholder';
+import CurrencyConverterCard from '../components/CurrencyConverterCard';
+import RiskDisclaimer from '../components/RiskDisclaimer';
 import chartBg from './chartpattern1.png';
 import { apiService } from '../services/api';
 
@@ -326,6 +329,12 @@ const Dashboard = () => {
                     </div>
                   </div>
 
+                  {/* Row 2.5: Market Shake + Currency Converter */}
+                  <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+                    <MarketShakePlaceholder />
+                    <CurrencyConverterCard />
+                  </div>
+
                   {/* Row 3: Trade Comparison */}
                   <div className="w-full">
                     <DashboardTradeComparison
@@ -379,6 +388,11 @@ const Dashboard = () => {
                         </div>
                       </div>
                     </div>
+                  </div>
+
+                  {/* Disclaimer */}
+                  <div className="w-full">
+                    <RiskDisclaimer />
                   </div>
 
                 </div>

@@ -11,6 +11,7 @@ const Signup = () => {
     name: '',
     username: '',
     email: '',
+    influencerCode: '',
     password: '',
     confirmPassword: '',
   });
@@ -21,12 +22,14 @@ const Signup = () => {
   const [otpCode, setOtpCode] = useState('');
   const [otpSent, setOtpSent] = useState(false);
   const [otpVerified, setOtpVerified] = useState(false);
+  const [devOtp, setDevOtp] = useState('');
   const [error, setError] = useState('');
   const [success, setSuccess] = useState('');
   const [fieldErrors, setFieldErrors] = useState({});
 
   const { signup, sendSignupOtp, verifySignupOtp } = useAuth();
   const navigate = useNavigate();
+  const isDev = typeof import.meta !== 'undefined' && import.meta.env && import.meta.env.DEV;
 
   const validateForm = () => {
     const errors = {};
@@ -77,7 +80,13 @@ const Signup = () => {
     if (Object.keys(errors).length > 0) return;
     setLoading(true);
     try {
-      const result = await signup(formData.email, formData.password, formData.name, formData.username);
+      const result = await signup(
+        formData.email,
+        formData.password,
+        formData.name,
+        formData.username,
+        formData.influencerCode
+      );
       if (result.success) {
         setSuccess(result.message);
         setTimeout(() => {
@@ -107,6 +116,7 @@ const Signup = () => {
   const handleSendCode = async () => {
     setError('');
     setSuccess('');
+    setDevOtp('');
     if (!formData.email.trim() || !emailRegex.test(formData.email)) {
       setError('Please enter a valid email address.');
       return;
@@ -117,11 +127,19 @@ const Signup = () => {
       if (result.success) {
         setOtpSent(true);
         setSuccess(result.message || 'Verification code sent.');
+        if (isDev && result.dev_otp) {
+          setDevOtp(result.dev_otp);
+        }
       } else {
         setError(stripStatusCodePrefix(result.message));
       }
     } catch (err) {
-      setError(stripStatusCodePrefix(err.message || 'Failed to send verification code.'));
+      const msg = stripStatusCodePrefix(err.message || 'Failed to send verification code.');
+      if (msg.includes('Email delivery unavailable')) {
+        setError('Email delivery unavailable (SMTP blocked). Try Password Login or enable OTP_DEV_MODE.');
+      } else {
+        setError(msg);
+      }
     } finally {
       setOtpLoading(false);
     }
@@ -317,6 +335,21 @@ const Signup = () => {
             )}
           </div>
 
+          {/* Influencer Code Input */}
+          <div className="space-y-2">
+            <div className="relative flex items-center">
+              <IdCard className="absolute left-4 h-5 w-5 text-muted-foreground z-10" />
+              <input
+                type="text"
+                name="influencerCode"
+                placeholder="Influencer code (optional)"
+                value={formData.influencerCode}
+                onChange={handleChange}
+                className="w-full pl-12 pr-4 py-4 bg-background/50 border border-border rounded-xl text-foreground placeholder:text-muted-foreground backdrop-blur-sm transition-all focus:outline-none focus:border-primary focus:bg-background/80 focus:ring-4 focus:ring-primary/10"
+              />
+            </div>
+          </div>
+
           {/* Email Verification */}
           <div className="pt-2 border-t border-border/60 space-y-3">
             <p className="text-xs text-muted-foreground">Verify your email before creating an account</p>
@@ -339,6 +372,11 @@ const Signup = () => {
                 className="w-40 px-3 py-3 bg-background/50 border border-border rounded-xl text-foreground placeholder:text-muted-foreground backdrop-blur-sm transition-all focus:outline-none focus:border-primary focus:bg-background/80 focus:ring-4 focus:ring-primary/10"
               />
             </div>
+            {isDev && devOtp && (
+              <div className="text-xs text-muted-foreground">
+                Dev OTP: <span className="font-mono text-foreground">{devOtp}</span>
+              </div>
+            )}
             <motion.button
               type="button"
               onClick={handleVerifyCode}

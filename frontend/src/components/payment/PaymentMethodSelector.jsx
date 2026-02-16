@@ -10,6 +10,7 @@ const PaymentMethodSelector = ({
   currency,
   planKey,
   planName,
+  influencerCode = null,
   onExpressPaymentSuccess,
   onExpressPaymentError,
   children,
@@ -34,6 +35,7 @@ const PaymentMethodSelector = ({
             currency={currency}
             planKey={planKey}
             planName={planName}
+            influencerCode={influencerCode}
             onSuccess={onExpressPaymentSuccess}
             onError={onExpressPaymentError}
             forceShow={forceShowExpressCheckout}

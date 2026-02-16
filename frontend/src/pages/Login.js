@@ -15,12 +15,14 @@ const Login = () => {
   const [error, setError] = useState('');
   const [success, setSuccess] = useState('');
   const [otpCode, setOtpCode] = useState('');
+  const [devOtp, setDevOtp] = useState('');
   const [loginMode, setLoginMode] = useState('password');
   const [fieldErrors, setFieldErrors] = useState({});
   const [touched, setTouched] = useState({});
 
   const { login, sendOtp, verifyOtpLogin } = useAuth();
   const navigate = useNavigate();
+  const isDev = typeof import.meta !== 'undefined' && import.meta.env && import.meta.env.DEV;
 
   const emailRegex = /^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$/;
 
@@ -93,6 +95,7 @@ const Login = () => {
   const handleSendCode = async () => {
     setError('');
     setSuccess('');
+    setDevOtp('');
     if (!formData.email.trim() || !emailRegex.test(formData.email)) {
       setError('Please enter a valid email address.');
       return;
@@ -102,11 +105,19 @@ const Login = () => {
       const result = await sendOtp(formData.email);
       if (result.success) {
         setSuccess(result.message || 'OTP sent.');
+        if (isDev && result.dev_otp) {
+          setDevOtp(result.dev_otp);
+        }
       } else {
         setError(stripStatusCodePrefix(result.message));
       }
     } catch (err) {
-      setError(stripStatusCodePrefix(err.message || 'Failed to send OTP.'));
+      const msg = stripStatusCodePrefix(err.message || 'Failed to send OTP.');
+      if (msg.includes('Email delivery unavailable')) {
+        setError('Email delivery unavailable (SMTP blocked). Try Password Login or enable OTP_DEV_MODE.');
+      } else {
+        setError(msg);
+      }
     } finally {
       setOtpLoading(false);
     }
@@ -339,6 +350,11 @@ const Login = () => {
                   className="w-40 px-3 py-3 bg-background/50 border border-border rounded-xl text-foreground placeholder:text-muted-foreground backdrop-blur-sm transition-all focus:outline-none focus:border-primary focus:bg-background/80 focus:ring-4 focus:ring-primary/10"
                 />
               </div>
+              {isDev && devOtp && (
+                <div className="text-xs text-muted-foreground">
+                  Dev OTP: <span className="font-mono text-foreground">{devOtp}</span>
+                </div>
+              )}
               <motion.button
                 type="button"
                 onClick={handleVerifyOtp}

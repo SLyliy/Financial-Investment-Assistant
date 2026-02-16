@@ -19,15 +19,21 @@ const Pricing = () => {
       setCodeMessage('');
       return;
     }
-    const validPrefixes = ['URSH', 'SAFE', 'CRYPTO', 'VIP'];
-    const isValid = validPrefixes.some(prefix => code.toUpperCase().startsWith(prefix));
-    
-    if (isValid) {
-      setCodeValidated(true);
-      setCodeMessage('Valid code! You\'ll receive special perks and discounts.');
-    } else {
+    try {
+      const apiBaseUrl = getApiBaseUrl();
+      const response = await fetch(joinUrl(apiBaseUrl, `/v1/influencers/validate?code=${encodeURIComponent(code)}`));
+      if (!response.ok) throw new Error('Failed to validate code');
+      const data = await response.json();
+      if (data?.valid) {
+        setCodeValidated(true);
+        setCodeMessage('Valid code! You\'ll receive special perks and discounts.');
+      } else {
+        setCodeValidated(false);
+        setCodeMessage('Invalid influencer code. Please check and try again.');
+      }
+    } catch (error) {
       setCodeValidated(false);
-      setCodeMessage('Invalid influencer code. Please check and try again.');
+      setCodeMessage('Unable to validate influencer code right now.');
     }
   };
 

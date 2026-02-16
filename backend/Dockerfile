@@ -1,4 +1,4 @@
-FROM python:3.11-slim
+FROM python:3.11-slim-bookworm
 
 # Set working directory
 WORKDIR /app
@@ -17,7 +17,14 @@ ENV http_proxy=${HTTP_PROXY} \
 
 
 # Install system dependencies
-RUN apt-get update && apt-get install -y \
+RUN rm -f /etc/apt/sources.list.d/debian.sources && \
+printf "deb https://mirrors.aliyun.com/debian bookworm main contrib non-free non-free-firmware\n\
+deb https://mirrors.aliyun.com/debian bookworm-updates main contrib non-free non-free-firmware\n\
+deb https://mirrors.aliyun.com/debian-security bookworm-security main contrib non-free non-free-firmware\n" \
+> /etc/apt/sources.list
+RUN apt-get update \
+    && apt-get -y --allow-downgrades --allow-change-held-packages install libc6 libc6-dev \
+    && apt-get install -y \
     build-essential \
     libpq-dev \
     && rm -rf /var/lib/apt/lists/*

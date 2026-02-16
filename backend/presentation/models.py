@@ -32,10 +32,13 @@ class UserRegisterRequest(BaseModel):
         password (str): User's password (should be hashed on the backend)
     """
 
+    model_config = ConfigDict(populate_by_name=True)
+
     full_name: str
     username: str
     email: EmailStr
     password: str
+    influencer_code: Optional[str] = Field(default=None, alias="influencerCode")
 
 
 class UserLoginRequest(BaseModel):
@@ -340,6 +343,7 @@ class CreateCheckoutSessionRequest(BaseModel):
     success_url: str
     cancel_url: str
     customer_email: Optional[str] = None
+    influencer_code: Optional[str] = None
 
 
 class CreateCheckoutSessionResponse(BaseModel):
@@ -462,10 +466,11 @@ class CancelSubscriptionRequest(BaseModel):
 # ============================================================================
 
 class CreatePaymentIntentRequest(BaseModel):
-      """Create Payment Intent request"""
+    """Create Payment Intent request"""
     plan_key: str
     currency: str = "usd"
+    influencer_code: Optional[str] = None
 
 class ConfirmPaymentRequest(BaseModel):
-     """Confirm payment request"""
+    """Confirm payment request"""
     payment_intent_id: str

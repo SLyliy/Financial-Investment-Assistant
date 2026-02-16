@@ -11,7 +11,7 @@ services:
     volumes:
       - pgdata:/var/lib/postgresql/data
     ports:
-      - "5429:5432"
+      - "5433:5432"
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER}"]
       interval: 5s
@@ -38,6 +38,8 @@ services:
       - "8000:8000"
     env_file:
       - .env
+    environment:
+      - OTP_DEV_MODE=true
     volumes:
       - ./backend:/app
     depends_on:
@@ -59,12 +61,12 @@ services:
       - CHOKIDAR_USEPOLLING=true
       - WATCHPACK_POLLING=true
       - VITE_STRIPE_PUBLISHABLE_KEY=${STRIPE_PUBLISHABLE_KEY}
-      - VITE_API_BASE=http://localhost:8000
+      - VITE_API_BASE=/api
     env_file:
       - .env
     depends_on:
       - backend
-    command: ["npm", "run", "dev", "--", "--host", "0.0.0.0"]
+    command: ["/bin/sh", "-lc", "if [ ! -d node_modules/daisyui ]; then npm install; fi; npm run dev -- --host 0.0.0.0"]
 
   data:
     build:

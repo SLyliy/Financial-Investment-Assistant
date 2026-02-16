@@ -23,6 +23,7 @@ import Userguide from './pages/Userguide';
 import LandingChat_new from './pages/LandingChat_new';
 import PaymentSuccess from './pages/PaymentSuccess.jsx';
 import PaymentCancel from './pages/PaymentCancel.jsx';
+import AdminPanel from './pages/AdminPanel.jsx';
 function AppShell() {
   const location = useLocation();
   const path = location?.pathname || '/';
@@ -68,6 +69,7 @@ function AppShell() {
           <Route path="/userguide" element={<Userguide />} />
           <Route path="/payment/success" element={<PaymentSuccess />} />
           <Route path="/payment/cancel" element={<PaymentCancel />} />
+          <Route path="/admin" element={<AdminPanel />} />
         </Routes>
       </main>
       {!hideAI && <AIChatbot />}

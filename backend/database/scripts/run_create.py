@@ -79,23 +79,34 @@ def run_schema(conn):
         return
     if _schema_exists(conn):
         print("Schema already exists.")
-        update_path = schema_dir / "update_payment_plans.sql"
-        if update_path.exists():
-            print("Updating payment plan pricing...")
+        update_files = [
+            "update_payment_plans.sql",
+            "alter_20260117_influencer_admin.sql",
+            "alter_20260216_referral_tracking.sql",
+            "alter_20260216_influencer_codes.sql",
+        ]
+        for update_name in update_files:
+            update_path = schema_dir / update_name
+            if not update_path.exists():
+                continue
+            print(f"Applying update: {update_name}...")
             with conn.cursor() as cur:
                 try:
                     _run_sql(cur, _read_file(update_path), update_path.name)
                     conn.commit()
-                    print("Payment plan pricing updated.")
+                    print(f"Update applied: {update_name}.")
                 except Exception as e:
                     conn.rollback()
-                    print(f"Error updating payment plans:\n{e}")
+                    print(f"Error applying update {update_name}:\n{e}")
         return
     _ensure_extensions(conn)
 # Prepare the list of SQL files to run. Done manually so that order of execution is preserved
     ordered_core_files = [
         "create_schema.sql",
         "create_tables.sql",
+        "alter_20260117_influencer_admin.sql",
+        "alter_20260216_referral_tracking.sql",
+        "alter_20260216_influencer_codes.sql",
         "create_hypertables.sql",
         "archive_schema.sql",
         "create_index.sql",

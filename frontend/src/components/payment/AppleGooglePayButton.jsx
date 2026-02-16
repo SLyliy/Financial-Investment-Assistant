@@ -9,6 +9,7 @@ const AppleGooglePayButton = ({
   currency = 'usd',
   planKey,
   planName,
+  influencerCode = null,
   onSuccess,
   onError,
   disabled = false,
@@ -98,7 +99,7 @@ const AppleGooglePayButton = ({
             setIsProcessing(true);
             console.log('💳 Payment method received:', ev.paymentMethod.id);
 
-            const paymentIntentData = await paymentService.createPaymentIntent(planKey, currency);
+            const paymentIntentData = await paymentService.createPaymentIntent(planKey, currency, influencerCode);
 
             if (!paymentIntentData.success || !paymentIntentData.client_secret) {
               throw new Error(paymentIntentData.error || 'Failed to create payment intent');
@@ -149,7 +150,7 @@ const AppleGooglePayButton = ({
     } catch (error) {
       console.error('❌ Error initializing payment request:', error);
     }
-  }, [amount, currency, planKey, planName, onSuccess, onError, disabled, forceShow]);
+  }, [amount, currency, planKey, planName, influencerCode, onSuccess, onError, disabled, forceShow]);
 
   if (!canMakePayment) {
     console.log('🚫 Not rendering payment buttons');
