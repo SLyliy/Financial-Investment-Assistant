@@ -637,6 +637,87 @@ def _social_card(asset: str) -> Dict[str, Any]:
     }
 
 
+async def _enrich_social_card_with_market_data(asset: str, card: Dict[str, Any]) -> Dict[str, Any]:
+    """
+    Fallback enrichment for empty sentiment card.
+
+    When mock sentiment feeds are empty (feed=[]), card values become 0.
+    In that case, use existing market summary data as a non-zero fallback so
+    the landing-chat card remains informative.
+    """
+    try:
+        if not isinstance(card, dict):
+            return card
+
+        # Only enrich when card is effectively empty.
+        if int(card.get("articles", 0) or 0) > 0:
+            return card
+
+        # Local import keeps this module lightweight and avoids hard dependency
+        # at import time.
+        from application.clients.polygon_client import PolygonClient
+
+        ticker = _asset_to_ticker(asset)
+        market = _asset_to_market(asset)
+        api_market = "forex" if market == "futures" else market
+        if not ticker:
+            return card
+
+        client = PolygonClient()
+        summary = await client.get_market_summary_with_indicators(
+            ticker=ticker,
+            market=api_market,
+            days=12,
+        )
+        if not summary.get("success"):
+            return card
+
+        current_price = float(summary.get("current_price") or 0.0)
+        change_24h = float(summary.get("change_24h") or 0.0)
+        data_points = int(summary.get("data_points") or 0)
+        indicators = summary.get("indicators") or {}
+        sma = indicators.get("sma")
+        average = float(sma) if isinstance(sma, (int, float)) and sma is not None else current_price
+
+        if change_24h > 0:
+            label = "positive"
+            trend = "positive"
+        elif change_24h < 0:
+            label = "negative"
+            trend = "negative"
+        else:
+            label = "neutral"
+            trend = "neutral"
+
+        label_display = _format_label(label)
+        intensity = _classify_intensity(data_points)
+
+        enriched = dict(card)
+        enriched.update(
+            {
+                "asset": asset,
+                "symbol": ticker,
+                "latest": round(current_price, 3),
+                "average": round(average, 3),
+                "articles": data_points,
+                "label": label,
+                "trend": trend,
+                "latest_text": f"{current_price:.3f} ({label_display})",
+                "average_text": f"{average:.3f}",
+                "articles_text": str(data_points),
+                "trend_icon": _trend_icon(trend),
+                # Preserve a score-like field for UI compatibility.
+                "score": round(change_24h, 3),
+                "tone": label,
+                "intensity": intensity,
+                "source": "market_summary_fallback",
+            }
+        )
+        return enriched
+    except Exception:
+        return card
+
+
 def _build_response2(asset: str, include_news: bool = False) -> Dict[str, Any]:
     opener = f"Great - let's take a look at what the social environment around {asset} looks like today."
     payload: Dict[str, Any] = {
@@ -937,6 +1018,11 @@ async def handle_landing_chat(
 
     result = generate_chat_reply_new(normalized)
     if isinstance(result, dict):
+        if result.get("type") == "response2_asset_overview" and result.get("asset") and result.get("social_card"):
+            result["social_card"] = await _enrich_social_card_with_market_data(
+                asset=str(result.get("asset")),
+                card=result.get("social_card") or {},
+            )
         return result
 
     # Defensive fallback to avoid 500 when rule engine returns empty.
