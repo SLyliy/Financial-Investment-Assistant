@@ -59,6 +59,14 @@ export default function SentimentAnalysisNoCoin({ assetGroups = [] }) {
           '/api'
         );
 
+        console.debug('[SentimentAnalysisNoCoin] api response', {
+          success: response?.success,
+          count: response?.count,
+          items: Array.isArray(response?.items) ? response.items.length : 0,
+          tickers: targetSymbols,
+          market: marketParam,
+        });
+
         setNewsData(response.success && Array.isArray(response.items) ? response.items : []);
       } catch (err) {
         console.error('Error fetching sentiment data:', err);
@@ -127,6 +135,124 @@ export default function SentimentAnalysisNoCoin({ assetGroups = [] }) {
 
     return Object.values(aggregated).sort((a, b) => new Date(a.date) - new Date(b.date));
   }, [newsData, targetSymbols, isCrypto, isForex]);
+
+  const tickerScores = useMemo(() => {
+    const bySymbol = {};
+    targetSymbols.forEach(sym => {
+      bySymbol[sym] = [];
+    });
+
+    if (newsData.length === 0) return bySymbol;
+
+    newsData.forEach(item => {
+      const tickerSentiments = item.ticker_sentiments || item.ticker_sentiment;
+      if (!item.time_published || !tickerSentiments) return;
+
+      const timeKey = item.time_published;
+
+      tickerSentiments.forEach(ts => {
+        const prefix = isCrypto ? 'CRYPTO:' : isForex ? 'FOREX:' : '';
+        const tickerSymbol = prefix && ts.ticker?.startsWith(prefix)
+          ? ts.ticker.replace(prefix, '')
+          : ts.ticker;
+
+        if (!targetSymbols.includes(tickerSymbol)) return;
+
+        const relevance = parseFloat(ts.relevance_score || 0);
+        if (Number.isNaN(relevance) || relevance <= 0) return;
+
+        const score = parseFloat(ts.ticker_sentiment_score || ts.sentiment_score || 0);
+        if (Number.isNaN(score)) return;
+
+        bySymbol[tickerSymbol].push({ score, timeKey });
+      });
+    });
+
+    if (targetSymbols.length > 0) {
+      const counts = targetSymbols.reduce((acc, sym) => {
+        acc[sym] = bySymbol[sym]?.length || 0;
+        return acc;
+      }, {});
+      console.debug('[SentimentAnalysisNoCoin] ticker score counts', counts);
+    }
+
+    Object.keys(bySymbol).forEach(sym => {
+      bySymbol[sym].sort((a, b) => {
+        if (a.timeKey === b.timeKey) return 0;
+        return a.timeKey < b.timeKey ? 1 : -1;
+      });
+    });
+
+    return bySymbol;
+  }, [newsData, targetSymbols, isCrypto, isForex]);
+
+  const WINDOW_CANDIDATES = [10, 20, 50];
+  const RECENT_BUCKET = 5;
+
+  const movingAverage = (scores, window) => {
+    if (scores.length < window) return [];
+    const result = [];
+    for (let i = 0; i <= scores.length - window; i++) {
+      const slice = scores.slice(i, i + window);
+      const avg = slice.reduce((sum, s) => sum + s, 0) / window;
+      result.push(avg);
+    }
+    return result;
+  };
+
+  const evaluateWindow = (scores, window) => {
+    const ma = movingAverage(scores, window);
+    let stability = 0;
+    if (ma.length > 1) {
+      stability = ma.slice(1).reduce((sum, value, index) => {
+        return sum + Math.abs(value - ma[index]);
+      }, 0) / (ma.length - 1);
+    }
+
+    let responsiveness = 0;
+    if (scores.length >= RECENT_BUCKET * 2) {
+      const recent = scores.slice(0, RECENT_BUCKET);
+      const prior = scores.slice(RECENT_BUCKET, RECENT_BUCKET * 2);
+      const recentAvg = recent.reduce((sum, s) => sum + s, 0) / RECENT_BUCKET;
+      const priorAvg = prior.reduce((sum, s) => sum + s, 0) / RECENT_BUCKET;
+      responsiveness = Math.abs(recentAvg - priorAvg);
+    }
+
+    return {
+      stability,
+      responsiveness,
+      score: responsiveness - stability,
+    };
+  };
+
+  const pickOptimalWindow = (scores) => {
+    if (scores.length === 0) return { window: 0, average: 0, count: 0 };
+
+    const validCandidates = WINDOW_CANDIDATES.filter(n => n <= scores.length);
+    const candidates = validCandidates.length > 0 ? validCandidates : [scores.length];
+
+    let bestWindow = candidates[0];
+    let bestScore = -Infinity;
+
+    candidates.forEach(window => {
+      const metrics = evaluateWindow(scores, window);
+      if (metrics.score > bestScore) {
+        bestScore = metrics.score;
+        bestWindow = window;
+      }
+    });
+
+    const count = Math.min(bestWindow, scores.length);
+    const average = count > 0
+      ? scores.slice(0, count).reduce((sum, s) => sum + s, 0) / count
+      : 0;
+
+    return {
+      window: bestWindow,
+      average,
+      count,
+    };
+  };
   const statistics = useMemo(() => {
     const stats = {};
 
@@ -135,38 +261,41 @@ export default function SentimentAnalysisNoCoin({ assetGroups = [] }) {
         .map(d => d[sym])
         .filter(s => s !== undefined);
 
-      if (scores.length === 0) {
+      const scoreSeries = (tickerScores[sym] || []).map(item => item.score);
+      const overall = pickOptimalWindow(scoreSeries);
+
+      if (scores.length === 0 && scoreSeries.length === 0) {
         stats[sym] = {
           average: 0,
           latest: 0,
           trend: 'neutral',
           articleCount: 0,
+          overallWindow: 0,
         };
         return;
       }
 
-      const average = scores.reduce((sum, s) => sum + s, 0) / scores.length;
-      const latest = scores[scores.length - 1];
+      const average = overall.average;
+      const latest = scores.length > 0 ? scores[scores.length - 1] : average;
       const previous = scores.length > 1 ? scores[scores.length - 2] : latest;
 
       let trend = 'neutral';
       if (latest > previous + 0.05) trend = 'bullish';
       else if (latest < previous - 0.05) trend = 'bearish';
 
-      const articleCount = chartData.reduce((sum, d) => {
-        return sum + (d[`${sym}_count`] || 0);
-      }, 0);
+      const articleCount = overall.count;
 
       stats[sym] = {
         average: average.toFixed(3),
         latest: latest.toFixed(3),
         trend,
         articleCount,
+        overallWindow: overall.window,
       };
     });
 
     return stats;
-  }, [chartData, targetSymbols]);
+  }, [chartData, targetSymbols, tickerScores]);
 
   const COLORS = ['#667eea', '#f56565', '#48bb78', '#ed8936', '#4299e1', '#9f7aea', '#ed64a6', '#38b2ac'];
 
@@ -211,8 +340,8 @@ export default function SentimentAnalysisNoCoin({ assetGroups = [] }) {
   const SENTIMENT_THRESHOLDS = { BULLISH: 0.15, BEARISH: -0.15 };
 
   const getSentimentConfig = (score) => {
-    if (score > SENTIMENT_THRESHOLDS.BULLISH) return { label: 'Bullish', color: 'text-green-500' };
-    if (score < SENTIMENT_THRESHOLDS.BEARISH) return { label: 'Bearish', color: 'text-red-500' };
+    if (score > SENTIMENT_THRESHOLDS.BULLISH) return { label: 'Positive', color: 'text-green-500' };
+    if (score < SENTIMENT_THRESHOLDS.BEARISH) return { label: 'Negative', color: 'text-red-500' };
     return { label: 'Neutral', color: 'text-yellow-500' };
   };
 
@@ -285,6 +414,9 @@ export default function SentimentAnalysisNoCoin({ assetGroups = [] }) {
         {targetSymbols.map((sym) => {
           const stat = statistics[sym];
           const config = getSentimentConfig(parseFloat(stat.latest));
+          const overallLabel = stat.overallWindow
+            ? `Overall (last ${stat.overallWindow} articles):`
+            : 'Overall:';
 
           return (
             <div
@@ -305,7 +437,7 @@ export default function SentimentAnalysisNoCoin({ assetGroups = [] }) {
 
               <div className="w-full inline-flex items-center justify-between space-x-1">
                 <div className="inline-flex items-center gap-x-2 text-xs">
-                  <span className="text-muted-foreground">Average:</span>
+                  <span className="text-muted-foreground">{overallLabel}</span>
                   <span className="font-medium text-foreground">{stat.average}</span>
                 </div>
                 <div className="inline-flex items-center gap-x-2 text-xs">
@@ -341,13 +473,13 @@ export default function SentimentAnalysisNoCoin({ assetGroups = [] }) {
               y={SENTIMENT_THRESHOLDS.BULLISH}
               stroke="#48bb78"
               strokeDasharray="3 3"
-              label={{ value: 'Bullish', position: 'right', fill: '#48bb78', fontSize: 10 }}
+              label={{ value: 'Positive', position: 'right', fill: '#48bb78', fontSize: 10 }}
             />
             <ReferenceLine
               y={SENTIMENT_THRESHOLDS.BEARISH}
               stroke="#f56565"
               strokeDasharray="3 3"
-              label={{ value: 'Bearish', position: 'right', fill: '#f56565', fontSize: 10 }}
+              label={{ value: 'Negative', position: 'right', fill: '#f56565', fontSize: 10 }}
             />
             <ReferenceLine
               y={0}
@@ -374,9 +506,9 @@ export default function SentimentAnalysisNoCoin({ assetGroups = [] }) {
       <div className="mt-4 text-xs text-muted-foreground border-t border-border pt-4">
         <p className="font-semibold mb-1">Sentiment Score Definition:</p>
         <p>
-          x ≥ 0.15: <span className="text-green-500 font-medium">Bullish</span> |
+          x ≥ 0.15: <span className="text-green-500 font-medium">Positive</span> |
           -0.15 &lt; x &lt; 0.15: <span className="text-yellow-500 font-medium">Neutral</span> |
-          x ≤ -0.15: <span className="text-red-500 font-medium">Bearish</span>
+          x ≤ -0.15: <span className="text-red-500 font-medium">Negative</span>
         </p>
       </div>
     </div>

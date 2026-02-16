@@ -14,6 +14,7 @@ const Signup = () => {
     influencerCode: '',
     password: '',
     confirmPassword: '',
+    influencerCode: "",
   });
   const [showPassword, setShowPassword] = useState(false);
   const [showConfirmPassword, setShowConfirmPassword] = useState(false);
@@ -450,6 +451,21 @@ const Signup = () => {
                 {fieldErrors.confirmPassword}
               </p>
             )}
+          </div>
+
+          {/**Influencer code */}
+          <div className="space-y-2">
+            <label className="text-sm font-medium text-gray-700 dark:text-gray-200">
+              Influencer code (optional)
+            </label>
+            <input
+              type="text"
+              name="influencerCode"
+              value={formData.influencerCode}
+              onChange={handleChange}
+              placeholder="e.g. Ursh-01"
+              className="w-full px-4 py-3 bg-gray-50 dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-xl"
+            />
           </div>
 
           {/* Submit Button */}

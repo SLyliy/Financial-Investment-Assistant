@@ -4,6 +4,7 @@ import { FaChartLine, FaStar, FaGlobe, FaChevronDown, FaLock } from 'react-icons
 import { useAuth } from '../context/AuthContext';
 import PreferenceTable from '../components/PreferenceTable';
 import SentimentAnalysisNoCoin from '../components/SentimentAnalysisNoCoin';
+import GeneralSentimentOverview from '../components/GeneralSentimentOverview';
 import DashboardTradeComparison from '../components/DashboardTradeComparison';
 import DashboardTradeChartSingle from '../components/DashboardTradeChartSingle';
 import MarketSummary from '../components/MarketSummary';
@@ -13,8 +14,10 @@ import WhalesTransaction from '../components/WhalesTransaction';
 import MarketShakePlaceholder from '../components/MarketShakePlaceholder';
 import CurrencyConverterCard from '../components/CurrencyConverterCard';
 import RiskDisclaimer from '../components/RiskDisclaimer';
+import SocialSentimentOverview from '../components/SocialSentimentOverview';
 import chartBg from './chartpattern1.png';
 import { apiService } from '../services/api';
+import CurrencyConverter from '../components/CurrencyConverter';
 
 const Dashboard = () => {
   const { user, loading } = useAuth();
@@ -241,8 +244,38 @@ const Dashboard = () => {
     );
   }
 
+  async function testCommissionPurchase() {
+  const payload = {
+    provider: "test",
+    provider_payment_id: "test_" + Date.now(), // unique every click
+    amount_cents: 1999,                        // $19.99
+    currency: "USD"
+  };
+
+  const res = await fetch("http://localhost:8000/api/billing/record-purchase", {
+    method: "POST",
+    credentials: "include", // IMPORTANT: sends login cookie
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+
+  const data = await res.json().catch(() => ({}));
+  console.log("status", res.status, data);
+
+  if (!res.ok) {
+    alert(`Failed: ${res.status}\n${JSON.stringify(data, null, 2)}`);
+    return;
+  }
+  alert(`Success!\n${JSON.stringify(data, null, 2)}`);
+}
+
+
   return (
     <div className="py-12">
+    <button onClick={testCommissionPurchase}>
+      Test Purchase (Commission)
+    </button>
+
       <div className="mx-auto w-full">
         {activeTab === 'user' ? (
           <motion.div
@@ -343,6 +376,19 @@ const Dashboard = () => {
                     />
                   </div>
 
+                  {/* Row 3.5: General News Sentiment Overview (Task 1) */}
+                  <div className="w-full">
+                    <GeneralSentimentOverview 
+                      market={selectedAsset?.category || 'crypto'} 
+                      windowHours={24} 
+                    />
+                  </div>
+
+                  {/* Row 3.6: General Social Sentiment Overview (Task 2) */}
+                  <div className="w-full">
+                    <SocialSentimentOverview windowHours={24} />
+                  </div>
+
                   {/* Row 4: Sentiment Analysis */}
                   <div className="w-full">
                     <SentimentAnalysisNoCoin assetGroups={groupedAssetsByCategory} />
@@ -417,6 +463,7 @@ const Dashboard = () => {
                         <MarketSummary selectedAsset={selectedAsset} />
                       </div>
                     </div>
+                    <CurrencyConverter />
                   </div>
                 </div>
               </div>

@@ -1,7 +1,7 @@
 import React from 'react';
 import { BrowserRouter as Router, Routes, Route, Navigate, useLocation } from 'react-router-dom';
 import { AuthProvider } from './context/AuthContext';
-import { CryptoDataProvider } from './context/CryptoDataContext';
+import { CryptoDataProvider } from './context/CryptoDataContext'; 
 import { ThemeProvider } from './components/theme-provider';
 import Navbar from './components/Navbar';
 import Footer from './components/Footer';
@@ -18,6 +18,7 @@ import AIChatbot from './components/AIchatbot';
 import ComprehensiveTable from './components/ComprehensiveTable';
 import FuturesAnalyze from './pages/Analysis/FuturesAnalyze';
 import TickerAnalyze from './pages/Analysis/TickerAnalyze';
+import MarketShakePage from './pages/Analysis/MarketShakePage';
 import CalendarPage from './pages/CalendarPage';
 import Userguide from './pages/Userguide';
 import LandingChat_new from './pages/LandingChat_new';
@@ -27,10 +28,15 @@ import AdminPanel from './pages/AdminPanel.jsx';
 function AppShell() {
   const location = useLocation();
   const path = location?.pathname || '/';
+  
+  // Logic to hide AI Chatbot button on certain pages
   const hideAI = path.startsWith('/research') || path.startsWith('/ai-chat');
 
+  // Logic to hide Footer on full-screen chat pages
+  const hideFooter = path === '/landing-chat' || path === '/ai-chat';
+
   return (
-    <div className="min-h-screen bg-background font-sans antialiased">
+    <div className="min-h-screen bg-background font-sans antialiased flex flex-col">
       <Navbar />
       <main className="flex-1 py-[64px] px-4">
         <Routes>
@@ -59,6 +65,7 @@ function AppShell() {
           <Route path="/ai-chat" element={<AIChatOllama />} />
           <Route path="/analysis/ticker" element={<TickerAnalyze />} />
           <Route path="/analysis/futures" element={<FuturesAnalyze />} />
+          <Route path="/analysis/market-shake" element={<MarketShakePage />} />
           <Route path="*" element={<Navigate to="/" replace />} />
           <Route path="/calendar" element={
             <ProtectedRoute>
@@ -72,8 +79,11 @@ function AppShell() {
           <Route path="/admin" element={<AdminPanel />} />
         </Routes>
       </main>
+      
       {!hideAI && <AIChatbot />}
-      <Footer />
+      
+      {/* Conditionally render Footer */}
+      {!hideFooter && <Footer />}
     </div>
   );
 }

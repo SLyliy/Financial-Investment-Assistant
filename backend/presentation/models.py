@@ -55,6 +55,7 @@ class UserLoginRequest(BaseModel):
 
     email: EmailStr
     password: str
+    influencer_code: Optional[str] = None
 
 
 class OtpSendRequest(BaseModel):
@@ -115,6 +116,8 @@ class UserResponse(BaseModel):
     email: str
     full_name: str
     is_active: bool
+    user_type: str = "normal"
+    influencer_code: Optional[str] = None
 
 
 class OtpExchangeResponse(BaseModel):
@@ -466,11 +469,11 @@ class CancelSubscriptionRequest(BaseModel):
 # ============================================================================
 
 class CreatePaymentIntentRequest(BaseModel):
-    """Create Payment Intent request"""
+    """Create Payment Intent request."""
     plan_key: str
     currency: str = "usd"
     influencer_code: Optional[str] = None
 
 class ConfirmPaymentRequest(BaseModel):
-    """Confirm payment request"""
+    """Confirm payment request."""
     payment_intent_id: str

@@ -1,4 +1,4 @@
-from fastapi import FastAPI, HTTPException, Query, Body
+from fastapi import FastAPI, HTTPException, Query, Body, Depends, Request
 from fastapi.middleware.cors import CORSMiddleware
 from typing import Dict, Any, Optional
 from pydantic import BaseModel
@@ -6,12 +6,18 @@ import json
 from pathlib import Path
 import os
 from dotenv import load_dotenv
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
+import asyncio
+import re
 from presentation import routes
 import psycopg2
 from psycopg2.extras import RealDictCursor
 import httpx
-
+from database.scripts import influencer_commission
+from database.scripts import user_auth
+import time
+import uuid
+import os
 from application.helper.logging import setup_logging, log_request, log_response, log_error
 from application.clients.polygon_client import PolygonClient
 from application.clients.twelvedata_client import TwelveDataClient
@@ -20,7 +26,12 @@ from application.clients.chatgpt_client import ChatGPTClient, ChatGPTRequest, Ch
 from application.clients.deepseek_client import DeepSeekClient
 from application.clients.whale_tracking import BlockCypherClient
 from application.clients.news_sentiment import NewsSentimentClient
+from application.clients.social_sentiment import SocialSentimentClient
 from application.clients.reddit import RedditAPIClient
+from database.scripts import data_request
+
+
+from application.services.market_shake import MarketShakeService
 
 logger = setup_logging()
 load_dotenv(dotenv_path='../../.env')
@@ -43,6 +54,32 @@ if not origins:
         "http://127.0.0.1:3000",
         "http://127.0.0.1:5173",
     ]
+USE_STRIPE_MOCK = os.getenv("STRIPE_MOCK", "FALSE").lower() == "true"
+
+
+
+@app.middleware("http")
+async def log_all_requests(request: Request, call_next):
+    start_time = time.time()
+
+    # Log incoming request
+    logger.info(
+        f"🌐 REQUEST → {request.method} {request.url.path}"
+        f" | query={dict(request.query_params)}"
+    )
+
+    response = await call_next(request)
+
+    duration = round((time.time() - start_time) * 1000, 2)
+
+    # Log response
+    logger.info(
+        f"✅ RESPONSE ← {request.method} {request.url.path}"
+        f" | status={response.status_code}"
+        f" | {duration}ms"
+    )
+
+    return response
 
 app.add_middleware(
     CORSMiddleware,
@@ -60,7 +97,9 @@ chatgpt_client = ChatGPTClient()
 deepseek_client = DeepSeekClient()
 blockcypher_client = BlockCypherClient()
 news_client = NewsSentimentClient()
+social_sentiment_client = SocialSentimentClient()
 reddit_client = RedditAPIClient()
+market_shake_service = MarketShakeService()
 
 DATABASE_URL = os.getenv("DATABASE_URL")
 USING_MOCK_DATA = os.getenv('USING_MOCK_DATA', 'FALSE').upper() == 'TRUE'
@@ -77,6 +116,71 @@ async def root():
     response = {"message": "Stock Correlation API", "version": "1.0", "timestamp": datetime.now().isoformat()}
     log_response(logger, endpoint, response)
     return response
+
+
+@app.get("/api/market-shake/summary")
+async def get_market_shake_summary():
+    endpoint = "GET /api/market-shake/summary"
+    log_request(logger, endpoint, {})
+    try:
+        result = market_shake_service.get_summary()
+        log_response(logger, endpoint, {"assets_count": len(result.get("assets", []))}, success=True)
+        return result
+    except Exception as e:
+        log_error(logger, endpoint, e)
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@app.get("/api/market-shake/events")
+async def get_market_shake_events(
+    scope: str = Query("single", description="single | combined"),
+    asset: str = Query("Bitcoin", description="Asset name. Used only in single mode."),
+    topN: int = Query(5, ge=1, le=50),
+    window: int = Query(126, ge=5, le=1000),
+    mergeGap: int = Query(180, ge=0, le=2000),
+    combinedBaseline: str = Query("normalized", description="combined baseline: normalized | geomean"),
+):
+    endpoint = "GET /api/market-shake/events"
+    params = {
+        "scope": scope,
+        "asset": asset,
+        "topN": topN,
+        "window": window,
+        "mergeGap": mergeGap,
+        "combinedBaseline": combinedBaseline,
+    }
+    log_request(logger, endpoint, params)
+    try:
+        normalized_scope = scope.lower()
+        if normalized_scope not in {"single", "combined"}:
+            raise HTTPException(status_code=400, detail="Invalid scope. Must be 'single' or 'combined'.")
+        baseline = combinedBaseline.lower()
+        if baseline not in {"normalized", "geomean"}:
+            raise HTTPException(status_code=400, detail="Invalid combinedBaseline. Must be 'normalized' or 'geomean'.")
+
+        result = market_shake_service.get_events(
+            scope=normalized_scope,
+            asset=asset if normalized_scope == "single" else "Bitcoin",
+            top_n=topN,
+            window=window,
+            merge_gap=mergeGap,
+            combined_baseline=baseline,
+        )
+        log_response(
+            logger,
+            endpoint,
+            {"series_count": len(result.get("series", [])), "events_count": len(result.get("events", []))},
+            success=True,
+        )
+        return result
+    except ValueError as ve:
+        log_error(logger, endpoint, ve)
+        raise HTTPException(status_code=400, detail=str(ve))
+    except HTTPException:
+        raise
+    except Exception as e:
+        log_error(logger, endpoint, e)
+        raise HTTPException(status_code=500, detail=str(e))
 
 @app.post("/api/correlation")
 async def calculate_correlation(request: Dict[str, Any] = Body(...)):
@@ -619,6 +723,248 @@ async def get_news_sentiment(
         log_error(logger, endpoint, e)
         raise HTTPException(status_code=500, detail=str(e))
 
+@app.get("/api/news/sentiment/summary", tags=["News"])
+async def get_news_sentiment_summary(
+    tickers: Optional[str] = None,
+    topics: Optional[str] = None,
+    time_from: Optional[str] = None,
+    time_to: Optional[str] = None,
+    sort: str = "LATEST",
+    limit: int = 1000,
+    market: Optional[str] = None,
+    window_hours: int = 24
+):
+    endpoint = "GET /api/news/sentiment/summary"
+    log_request(logger, endpoint, {
+        "tickers": tickers,
+        "topics": topics,
+        "time_from": time_from,
+        "time_to": time_to,
+        "sort": sort,
+        "limit": limit,
+        "market": market,
+        "window_hours": window_hours
+    })
+
+    try:
+        now = datetime.utcnow()
+        if not time_to:
+            time_to = now.strftime("%Y%m%dT%H%M")
+        if not time_from:
+            time_from = (now - timedelta(hours=window_hours)).strftime("%Y%m%dT%H%M")
+
+        if USING_MOCK_DATA:
+            if market == "crypto":
+                mock_file = Path(__file__).parent.parent / "_lib" / "mock_news_sentiment_crypto.json"
+            elif market == "forex":
+                mock_file = Path(__file__).parent.parent / "_lib" / "mock_news_sentiment_forex.json"
+            else:
+                mock_file = Path(__file__).parent.parent / "_lib" / "mock_news_sentiment_stocks.json"
+
+            logger.info(f"[MOCK MODE] Loading mock data from: {mock_file}")
+            if not mock_file.exists():
+                logger.warning(f"[MOCK MODE] Mock file not found: {mock_file}; returning empty feed")
+                mock_data = {"feed": []}
+            else:
+                with open(mock_file, 'r') as f:
+                    mock_data = json.load(f)
+
+            articles = mock_data.get("feed") or mock_data.get("items", [])
+            logger.info(f"[MOCK MODE] Mock data loaded: {len(articles)} articles")
+
+            news_items = []
+            for article in articles:
+                ticker_sentiments = []
+                raw_sentiments = article.get("ticker_sentiments") or article.get("ticker_sentiment", [])
+
+                for ts in raw_sentiments:
+                    ticker_sentiments.append({
+                        "ticker": ts.get("ticker"),
+                        "relevance_score": float(ts.get("relevance_score", 0)),
+                        "sentiment_score": float(ts.get("sentiment_score") or ts.get("ticker_sentiment_score", 0)),
+                        "sentiment_label": ts.get("sentiment_label") or ts.get("ticker_sentiment_label", "Neutral")
+                    })
+
+                topics_list = []
+                for topic in article.get("topics", []):
+                    topics_list.append({
+                        "topic": topic.get("topic"),
+                        "relevance_score": float(topic.get("relevance_score", 0))
+                    })
+
+                news_items.append({
+                    "title": article.get("title"),
+                    "url": article.get("url"),
+                    "time_published": article.get("time_published"),
+                    "authors": article.get("authors", []),
+                    "summary": article.get("summary"),
+                    "banner_image": article.get("banner_image"),
+                    "source": article.get("source"),
+                    "category": article.get("category") or article.get("category_within_source"),
+                    "source_domain": article.get("source_domain"),
+                    "overall_sentiment_score": float(article.get("overall_sentiment_score", 0)),
+                    "overall_sentiment_label": article.get("overall_sentiment_label", "Neutral"),
+                    "ticker_sentiments": ticker_sentiments,
+                    "topics": topics_list
+                })
+
+            if tickers:
+                requested_tickers = [t.strip().upper() for t in tickers.split(",")]
+                logger.info(f"[MOCK MODE] Market: {market}, Filtering for tickers: {requested_tickers}")
+
+                filtered_items = []
+                for item in news_items:
+                    item_tickers = []
+                    for ts in item.get("ticker_sentiments", []):
+                        ticker = ts.get("ticker", "")
+                        if market == "forex" and ticker.startswith("FOREX:"):
+                            item_tickers.append(ticker.replace("FOREX:", ""))
+                        elif market == "crypto" and ticker.startswith("CRYPTO:"):
+                            item_tickers.append(ticker.replace("CRYPTO:", ""))
+                        else:
+                            item_tickers.append(ticker)
+
+                    if any(rt in item_tickers for rt in requested_tickers):
+                        filtered_items.append(item)
+
+                news_items = filtered_items
+                logger.info(f"[MOCK MODE] After filtering: {len(news_items)} articles")
+
+            news_items = news_items[:min(limit, 1000)]
+
+            summary = NewsSentimentClient.summarize_general_items(news_items)
+            summary.update({
+                "success": True,
+                "provider": "Mock Data",
+                "count": len(news_items),
+                "time_from": time_from,
+                "time_to": time_to,
+                "market": market,
+                "sentiment_score_definition": mock_data.get("sentiment_score_definition")
+            })
+
+            log_response(logger, endpoint, summary, success=True)
+            return summary
+
+        formatted_tickers = tickers
+        if tickers:
+            prefix = "CRYPTO:" if market == "crypto" else "FOREX:" if market == "forex" else ""
+            if prefix:
+                formatted_tickers = ",".join([
+                    f"{prefix}{t.strip().upper()}" if not t.strip().startswith(prefix) else t.strip().upper()
+                    for t in tickers.split(",")
+                ])
+
+        effective_limit = min(limit, 200)
+        result = await news_client.analyze_general_sentiment(
+            tickers=formatted_tickers,
+            topics=topics,
+            time_from=time_from,
+            time_to=time_to,
+            sort=sort,
+            limit=effective_limit
+        )
+
+        if result.get("success"):
+            result.update({
+                "time_from": time_from,
+                "time_to": time_to,
+                "market": market,
+                "count": result.get("total_articles", 0),
+                "limit": effective_limit
+            })
+
+        log_response(logger, endpoint, result, success=result.get("success", True))
+        return result
+
+    except Exception as e:
+        log_error(logger, endpoint, e)
+        raise HTTPException(status_code=500, detail=str(e))
+
+@app.get("/api/social/sentiment/summary", tags=["News"])
+async def get_social_sentiment_summary(
+    time_from: Optional[str] = None,
+    time_to: Optional[str] = None,
+    window_hours: int = 24,
+    limit: int = 1000
+):
+    endpoint = "GET /api/social/sentiment/summary"
+    log_request(logger, endpoint, {
+        "time_from": time_from,
+        "time_to": time_to,
+        "window_hours": window_hours,
+        "limit": limit
+    })
+
+    def parse_time(value: Optional[str]) -> Optional[datetime]:
+        if not value:
+            return None
+        if re.match(r"^\\d{8}T\\d{6}$", value):
+            return datetime.strptime(value, "%Y%m%dT%H%M%S").replace(tzinfo=timezone.utc)
+        if re.match(r"^\\d{8}T\\d{4}$", value):
+            return datetime.strptime(value, "%Y%m%dT%H%M").replace(tzinfo=timezone.utc)
+        try:
+            return datetime.fromisoformat(value.replace("Z", "+00:00"))
+        except ValueError:
+            return None
+
+    try:
+        now = datetime.now(timezone.utc)
+        start_dt = parse_time(time_from)
+        end_dt = parse_time(time_to)
+
+        if end_dt is None:
+            end_dt = now
+        if start_dt is None:
+            start_dt = end_dt - timedelta(hours=window_hours)
+
+        effective_limit = min(limit, 100)
+        posts_df = await asyncio.to_thread(
+            data_request.get_social_posts,
+            start_time=start_dt,
+            end_time=end_dt,
+            limit=effective_limit
+        )
+        if posts_df is None or posts_df.empty:
+            return {
+                "success": False,
+                "message": "No social data found for the requested window",
+                "time_from": start_dt.isoformat(),
+                "time_to": end_dt.isoformat()
+            }
+
+        posts = posts_df.to_dict(orient="records")
+        cache_key = (start_dt.isoformat(), end_dt.isoformat(), effective_limit, len(posts))
+        try:
+            summary = await asyncio.to_thread(
+                social_sentiment_client.summarize_posts,
+                posts,
+                cache_key
+            )
+        except Exception as e:
+            return {
+                "success": False,
+                "error": f"Social sentiment unavailable: {e}",
+                "time_from": start_dt.isoformat(),
+                "time_to": end_dt.isoformat()
+            }
+
+        result = {
+            "success": True,
+            "time_from": start_dt.isoformat(),
+            "time_to": end_dt.isoformat(),
+            "window_hours": window_hours,
+            "limit": effective_limit
+        }
+        result.update(summary)
+
+        log_response(logger, endpoint, result, success=True)
+        return result
+
+    except Exception as e:
+        log_error(logger, endpoint, e)
+        raise HTTPException(status_code=500, detail=str(e))
+
 @app.get("/api/preference_list")
 async def get_preference_list(
     category: Optional[str] = Query(None, description="Filter by category: crypto, stock, forex, futures. If not provided, returns all.")
@@ -736,3 +1082,75 @@ async def get_reddit_posts(
     except Exception as e:
         log_error(logger, endpoint, e)
         raise HTTPException(status_code=500, detail=str(e))
+    
+class RecordPurchaseBody(BaseModel):
+    provider: str
+    provider_payment_id: Optional[str] = None
+    amount_cents: int
+    currency: str = "USD"
+    influencer_code: Optional[str] = None
+
+# @app.post("/api/billing/record-purchase")
+# async def record_purchase(
+#     body: RecordPurchaseBody,
+#     user_id: str = Depends(user_auth.get_current_user_id_from_cookie),
+# ):
+#     """
+#     Call this AFTER payment success.
+#     Uses buyer's stored auth.users.influencer_code to decide commission.
+#     """
+#     buyer_user_id = int(user_id)
+
+#     result = influencer_commission.record_paid_order_and_apply_commission(
+#         buyer_user_id=buyer_user_id,
+#         provider=body.provider,
+#         provider_payment_id=body.provider_payment_id,
+#         amount_cents=body.amount_cents,
+#         currency=body.currency,
+#         commission_rate=0.30,
+#         activation_sales_threshold_cents=0,  # set e.g. 10000 for $100 threshold if you want
+#     )
+
+#     if not result.get("success"):
+#         raise HTTPException(status_code=400, detail=result.get("message", "Failed to record purchase"))
+
+#     return result
+@app.post("/api/billing/record-purchase")
+async def record_purchase(
+    body: RecordPurchaseBody,
+    user_id: str = Depends(user_auth.get_current_user_id_from_cookie),
+):
+    buyer_user_id = int(user_id)
+
+    # ---- OPTION A: FORCE A UNIQUE PAYMENT ID IN MOCK MODE ----
+    if USE_STRIPE_MOCK:
+        # if frontend didn't send one, generate one
+        if not body.provider_payment_id or body.provider_payment_id.strip() == "":
+            body.provider_payment_id = f"mock_pi_{int(time.time())}_{uuid.uuid4().hex[:8]}"
+    else:
+        # in real mode, don't allow blank ids (kills idempotency + tracing)
+        if not body.provider_payment_id or body.provider_payment_id.strip() == "":
+            raise HTTPException(status_code=400, detail="provider_payment_id is required")
+
+    # OPTIONAL: allow overriding influencer code in mock mode
+    # (Only do this if you WANT to test commission without a full auth flow)
+    if USE_STRIPE_MOCK and body.influencer_code:
+        influencer_commission.set_user_influencer_code_if_missing(
+            buyer_user_id=buyer_user_id,
+            influencer_code=body.influencer_code
+        )
+
+    result = influencer_commission.record_paid_order_and_apply_commission(
+        buyer_user_id=buyer_user_id,
+        provider=body.provider,
+        provider_payment_id=body.provider_payment_id,
+        amount_cents=body.amount_cents,
+        currency=body.currency,
+        commission_rate=0.30,
+        activation_sales_threshold_cents=0,
+    )
+
+    if not result.get("success"):
+        raise HTTPException(status_code=400, detail=result.get("message", "Failed to record purchase"))
+
+    return result
