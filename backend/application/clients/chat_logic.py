@@ -116,10 +116,10 @@ RESPONSE4_1_OTHER_FEATURES_OPTIONS = [
 
 # Alternate feature chips shown in Response4.1.
 OTHER_FEATURE_CHIPS = [
-    {"key": "dashboard", "label": "Go to Homepage", "icon": "home", "action": "navigate", "path": "/"},
-    {"key": "calendar", "label": "View Calendar", "icon": "calendar", "action": "navigate", "path": "/calendar"},
-    {"key": "new_asset", "label": "Ask about another asset", "icon": "restart", "action": "restart"},
-    {"key": "ai_chat", "label": "Try AI Chat", "icon": "chat", "action": "navigate", "path": "/ai-chat"},
+    {"key": "dashboard", "label": "Go to Homepage", "icon": "📊", "action": "navigate", "path": "/"},
+    {"key": "calendar", "label": "View Calendar", "icon": "🗓️", "action": "navigate", "path": "/calendar"},
+    {"key": "new_asset", "label": "Ask about another asset", "icon": "🔄", "action": "restart"},
+    {"key": "ai_chat", "label": "Try AI Chat", "icon": "🤖", "action": "navigate", "path": "/ai-chat"},
 ]
 
 # ----------------------------------------
