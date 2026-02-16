@@ -23,6 +23,7 @@ from application.clients.polygon_client import PolygonClient
 from application.clients.twelvedata_client import TwelveDataClient
 from application.clients.correlation import CorrelationAnalyzer
 from application.clients.chatgpt_client import ChatGPTClient, ChatGPTRequest, ChatMessagesRequest
+from application.clients.chat_logic import handle_landing_chat
 from application.clients.deepseek_client import DeepSeekClient
 from application.clients.whale_tracking import BlockCypherClient
 from application.clients.news_sentiment import NewsSentimentClient
@@ -553,6 +554,36 @@ async def chat_with_ai(request: ChatMessagesRequest):
             model=request.model,
             max_tokens=request.max_tokens,
             temperature=request.temperature
+        )
+        log_response(logger, endpoint, result, success=result.get("success", True))
+        return result
+    except Exception as e:
+        log_error(logger, endpoint, e)
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@app.post("/api/ai/landing-chat", tags=["Chat AI Models"])
+async def landing_chat(request: ChatMessagesRequest):
+    """
+    Landing chat flow endpoint.
+    Business logic is delegated to application.clients.chat_logic.
+    """
+    endpoint = "POST /api/ai/landing-chat"
+    params = {
+        "model": request.model,
+        "messages_count": len(request.messages),
+        "max_tokens": request.max_tokens,
+        "temperature": request.temperature,
+    }
+    log_request(logger, endpoint, params)
+
+    try:
+        messages_dict = [{"role": msg.role, "content": msg.content} for msg in request.messages]
+        result = await handle_landing_chat(
+            messages=messages_dict,
+            model=request.model,
+            max_tokens=request.max_tokens,
+            temperature=request.temperature,
         )
         log_response(logger, endpoint, result, success=result.get("success", True))
         return result

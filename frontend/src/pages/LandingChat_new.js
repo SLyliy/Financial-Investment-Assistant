@@ -507,7 +507,7 @@ export default function LandingChat_new() {
           response = await apiService.chatLanding(backendMessages);
       } else {
           console.warn('[LandingChat] apiService.chatLanding missing, trying direct fetch...');
-          const res = await fetch('http://localhost:8000/api/ai/chat', { 
+          const res = await fetch('/api/ai/landing-chat', { 
               method: 'POST',
               headers: { 'Content-Type': 'application/json' },
               body: JSON.stringify({ messages: backendMessages })

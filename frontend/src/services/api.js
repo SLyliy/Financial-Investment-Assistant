@@ -8,7 +8,16 @@ class ApiService {
   }
 
   async makeRequest(endpoint, options = {}, type = '/v1') {
-    const url = joinUrl(this.baseURL, `${type}${endpoint}`);
+    // Avoid duplicated prefixes like /api/api/... when baseURL already ends with /api.
+    // Same protection for /v1 to keep behavior stable across env configs.
+    let normalizedType = type;
+    if (this.baseURL.endsWith('/api') && type === '/api') {
+      normalizedType = '';
+    } else if (this.baseURL.endsWith('/v1') && type === '/v1') {
+      normalizedType = '';
+    }
+
+    const url = joinUrl(this.baseURL, `${normalizedType}${endpoint}`);
 
     console.log(`[API Service] Requesting from ${url}`);
     
@@ -430,10 +439,9 @@ class ApiService {
       temperature: 0.7,
     };
 
-    // 3. Send request to backend endpoint (e.g. /api/ai/chat or similar)
-    // Make sure this matches your actual backend route for the landing chat
+    // 3. Send request to backend landing chat flow endpoint
     return this.makeRequest(
-      '/ai/chat', // Change this to your actual endpoint if different, e.g. '/chat/landing'
+      '/ai/landing-chat',
       {
         method: 'POST',
         body: JSON.stringify(body),
