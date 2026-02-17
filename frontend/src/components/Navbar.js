@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { motion } from 'framer-motion';
 import { Link, useNavigate, useLocation } from 'react-router-dom';
+import logoShield from '../picture/logo_shield.png'; 
 import { 
   FaBitcoin, 
   FaBars, 
@@ -109,8 +110,13 @@ const Navbar = () => {
             <motion.div whileHover={{ scale: 1.05 }} whileTap={{ scale: 0.95 }}>
               {/* Use shared Logo component to keep branding consistent */}
               <Link to="/" className="flex items-center gap-2">
-                <FaBitcoin className="text-3xl text-indigo-500 drop-shadow-[0_0_10px_rgba(102,126,234,0.5)]" />
-                <span className="text-xl font-bold bg-gradient-to-r from-indigo-500 to-purple-600 bg-clip-text text-transparent">
+                {/* 替换 FaBitcoin 为 img */}
+                <img 
+                  src={logoShield} 
+                  alt="Safeguard Logo" 
+                  className="h-20 w-20 object-contain drop-shadow-[0_0_10px_rgba(102,126,234,0.5)] -mr-5" 
+                />
+                <span className="text-xl font-bold bg-gradient-to-r from-indigo-500 to-purple-600 bg-clip-text text-transparent ">
                   Safe Guard
                 </span>
               </Link>
@@ -344,7 +350,13 @@ const Navbar = () => {
                           </div>
                         </div>
                       )}
-
+                       <Button 
+                        variant="outline" 
+                        onClick={() => { navigate('/landing-chat'); setIsOpen(false); }} 
+                        className="w-full bg-indigo-500/20 border-indigo-500/50 hover:bg-indigo-500/30 hover:border-indigo-500/70 text-base font-semibold"
+                      >
+                        Chat
+                      </Button>
                       <Button 
                         variant="outline" 
                         onClick={() => { navigate('/userguide'); setIsOpen(false); }} 
@@ -381,7 +393,13 @@ const Navbar = () => {
                         <span className="text-sm text-muted-foreground">Theme</span>
                         <ModeToggle />
                       </div>
-
+                      <Button 
+                        variant="outline" 
+                        onClick={() => { navigate('/landing-chat'); setIsOpen(false); }} 
+                        className="w-full bg-indigo-500/20 border-indigo-500/50 hover:bg-indigo-500/30 hover:border-indigo-500/70 text-base font-semibold"
+                      >
+                        Chat
+                      </Button>
                       <Button 
                         variant="outline" 
                         onClick={() => { navigate('/userguide'); setIsOpen(false); }} 

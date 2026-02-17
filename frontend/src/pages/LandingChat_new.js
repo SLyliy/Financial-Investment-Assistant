@@ -5,7 +5,7 @@ import { apiService } from '../services/api';
 
 import { 
   FaBitcoin, FaRobot, FaShieldAlt, FaChartLine, FaBrain, FaBell, FaSearch, FaArrowRight,
-  FaTwitter, FaGithub, FaLinkedin, FaDiscord, FaHeart, FaGlobe 
+  FaTwitter, FaGithub, FaLinkedin, FaDiscord, FaHeart, FaGlobe,FaLightbulb
 } from 'react-icons/fa';
 
 // Picture Resource - 图片资源
@@ -340,12 +340,19 @@ function MessageBubble({ role, text, children }) {
 
   return (
     <div className={`flex ${isUser ? 'justify-end' : 'justify-start'} mb-6`}>
-      <div className={`flex items-start gap-3 max-w-[900px] ${isUser ? 'flex-row-reverse' : ''}`}>
-        {!isUser && (
-          <div className="w-11 h-11 rounded-3xl bg-white/10 border border-white/20 flex items-center justify-center shadow-inner shadow-blue-900/40 backdrop-blur">
-            <FaRobot className="text-lg text-white" />
-          </div>
-        )}
+    <div className={`flex items-start gap-3 max-w-[900px] ${isUser ? 'flex-row-reverse' : ''}`}>
+    {!isUser && (
+        // 修改：移除了背景色、边框、阴影和圆角设置
+        // 既然没有了圆框裁剪，我们可以稍微减小 scale，或者保留 overflow-hidden 以防图片太大
+        <div className="w-12 h-12 min-w-[48px] flex items-center justify-center relative overflow-hidden">
+          <img 
+            src={logoShield} 
+            alt="AI" 
+            // 仍然保留适当放大以去除原图留白，但因为没有边框，稍微调大一点容器(w-12)看起来更舒服
+            className="w-full h-full object-contain scale-[2.0]" 
+          />
+        </div>
+      )}
 
         <div
           className={`self-start ${
@@ -467,8 +474,8 @@ export default function LandingChat_new() {
 
   const panelStyle = useMemo(
     () => ({
-      height: 'calc(100vh - 140px)',
-      minHeight: 760,
+      
+      minHeight: 600,
     }),
     []
   );
@@ -842,13 +849,17 @@ export default function LandingChat_new() {
       <DeepSpaceBackground />
 
       {/* flex-grow 确保内容区域撑开，将 Footer 推到底部 */}
-      <div className="relative z-10 mx-auto w-full max-w-7xl px-6 lg:px-10 flex-grow flex flex-col items-center justify-center py-10 min-h-[calc(100vh-80px)]">
+      <div className={`relative z-10 mx-auto w-full max-w-7xl px-6 lg:px-10 flex-col flex-1 ${
+        messages.length === 0 
+          ? 'flex items-center justify-center py-20 min-h-screen' // 首页状态：垂直居中
+          : 'flex justify-start pt-28 pb-8' // 聊天状态：从顶部开始，留出头部空间
+      }`}>
         {/* -------------- Empty state (web) -------------- */}
         {messages.length === 0 ? (
           <div className="flex flex-col items-center w-full max-w-4xl mx-auto text-center">
             
             {/* Logo + Brand */}
-            <div className="flex items-center justify-center mb-1 pr-40">
+            <div className="flex items-center justify-center pr-40 -mb-24 gap-2">
                <img 
                  src={logoShield} 
                  alt="Safeguard Logo" 
@@ -900,6 +911,44 @@ export default function LandingChat_new() {
                 </button>
               </div>
             </form>
+            {/* 修复：确保 z-index 层级够高，且背景不透明，能在深色背景上看到 */}
+            <div className="w-full max-w-5xl grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4 mb-8 mt-4">
+              {[
+                { 
+                  icon: <FaChartLine />, 
+                  title: "Risk Scoring", 
+                  desc: "Instantly see the risk level of any investment." 
+                },
+                { 
+                  icon: <FaShieldAlt />, 
+                  title: "Signal Intelligence", 
+                  desc: "Analyze market trends and detect anomalies." 
+                },
+                { 
+                  icon: <FaLightbulb />, 
+                  title: "AI Explanation", 
+                  desc: "Understand language insights." 
+                },
+                { 
+                  icon: <FaBell />, 
+                  title: "Alerts & Warnings", 
+                  desc: "Receive real-time alerts." 
+                }
+              ].map((item, idx) => (
+                <div 
+                  key={idx}
+                  className="flex flex-col items-start p-5 rounded-xl border border-blue-500/30 bg-[#0f152e] hover:bg-[#1a2142] transition-colors duration-300 text-left min-h-[120px]"
+                >
+                  <div className="mb-3 text-blue-400 text-xl">
+                    {item.icon}
+                  </div>
+                  <h3 className="text-white font-semibold text-base mb-2">{item.title}</h3>
+                  <p className="text-white/60 text-xs leading-relaxed">
+                    {item.desc}
+                  </p>
+                </div>
+              ))}
+            </div>
 
             {/* Suggestion Chips */}
             <div className="flex flex-wrap justify-center gap-3 mb-14">
@@ -926,29 +975,34 @@ export default function LandingChat_new() {
           </div>
         ) : (
           /* -------------- Chat state (web) -------------- */
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-stretch w-full py-10 lg:py-16">
-            <div className="lg:col-span-12">
-              <div
-                className="rounded-[30px] border border-white/10 bg-white/[0.06] backdrop-blur shadow-[0_28px_80px_rgba(0,0,0,0.55)] overflow-hidden flex flex-col"
-                style={panelStyle}
-              >
+          <div className="w-full flex flex-col h-[75vh] lg:h-[80vh]">
+          <div className="w-full h-full"> 
+            <div
+              // 确保这里也是 flex flex-col h-full
+              className="w-full h-full rounded-[30px] border border-white/10 bg-white/[0.06] backdrop-blur shadow-[0_28px_80px_rgba(0,0,0,0.55)] overflow-hidden flex flex-col"
+              style={panelStyle}
+            >
                 {/* Chat header */}
-                <div className="px-6 py-5 border-b border-white/10 flex items-center gap-3">
-                  <button 
+                <div className="px-6 py-5 border-b border-white/10 flex items-center gap-0">
+                <button 
                     onClick={() => setMessages([])} 
                     className="mr-2 text-white/50 hover:text-white transition-colors"
                   >
                     ← Back
                   </button>
-                  {/* 替换：聊天头部的Logo，同样放大 */}
-                  <div className="h-40 w-40 flex items-center justify-center relative">
+                  
+                  {/* 修改：使用 h-24 限制高度，但内部图片放大 2.5倍 (scale-[2.5]) 以消除留白 */}
+                  {/* -ml-4 和 -mr-4 是负边距，用来拉近左右文字的距离，因为留白被放大了 */}
+                  <div className="h-24 w-24 flex items-center justify-center relative -ml-2 -mr-2">
                      <img 
                         src={logoShield} 
                         alt="Logo" 
-                        className="h-full w-auto object-contain" 
+                        // object-contain 保证完整显示，scale-110 微调大小去除边缘空白
+                        className="h-full w-full object-contain scale-110" 
                      />
                   </div>
-                  <div>
+                  
+                  <div className="pl-0">
                     <div className="text-white font-semibold text-lg leading-tight">Safeguard AI</div>
                     <div className="text-white/55 text-sm">Market Analyst</div>
                   </div>

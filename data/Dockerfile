@@ -11,13 +11,12 @@ WORKDIR /app
 
 # Install PostgreSQL client and build tools
 RUN rm -f /etc/apt/sources.list.d/debian.sources && \
-printf "deb https://mirrors.aliyun.com/debian bookworm main contrib non-free non-free-firmware\n\
-deb https://mirrors.aliyun.com/debian bookworm-updates main contrib non-free non-free-firmware\n\
-deb https://mirrors.aliyun.com/debian-security bookworm-security main contrib non-free non-free-firmware\n" \
+printf "deb https://deb.debian.org/debian bookworm main contrib non-free non-free-firmware\n\
+deb https://deb.debian.org/debian bookworm-updates main contrib non-free non-free-firmware\n\
+deb https://security.debian.org/debian-security bookworm-security main contrib non-free non-free-firmware\n" \
 > /etc/apt/sources.list \
-    && apt-get update \
-    && apt-get -y --allow-downgrades --allow-change-held-packages install libc6 libc6-dev \
-    && apt-get install -y --no-install-recommends \
+    && apt-get -o Acquire::Retries=5 update \
+    && apt-get -o Acquire::Retries=5 install -y --fix-missing --no-install-recommends \
     bash \
     ca-certificates \
     curl \
@@ -26,6 +25,7 @@ deb https://mirrors.aliyun.com/debian-security bookworm-security main contrib no
     gcc \
     g++ \
     python3-dev \
+    libc6-dev \
     dos2unix \
   && rm -rf /var/lib/apt/lists/*
 
@@ -49,3 +49,4 @@ COPY . .
 RUN dos2unix /app/data/wait-for-db-init.sh && chmod +x /app/data/wait-for-db-init.sh
 
 CMD ["bash", "/app/data/wait-for-db-init.sh"]
+

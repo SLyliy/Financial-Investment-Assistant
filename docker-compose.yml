@@ -84,7 +84,11 @@
       - db-init
     restart: unless-stopped
     entrypoint: ["/bin/bash", "-lc", "dos2unix /app/data/wait-for-db-init.sh 2>/dev/null || sed -i 's/\\r$//' /app/data/wait-for-db-init.sh; bash /app/data/wait-for-db-init.sh"]
-
+    environment:
+      - HTTP_PROXY=http://host.docker.internal:7890
+      - HTTPS_PROXY=http://host.docker.internal:7890
+      - NO_PROXY=localhost,127.0.0.1,db,backend
+      
   ollama:
     build:
       context: .

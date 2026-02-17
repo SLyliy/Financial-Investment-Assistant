@@ -8,16 +8,16 @@ class ApiService {
   }
 
   async makeRequest(endpoint, options = {}, type = '/v1') {
-    // Avoid duplicated prefixes like /api/api/... when baseURL already ends with /api.
-    // Same protection for /v1 to keep behavior stable across env configs.
-    let normalizedType = type;
-    if (this.baseURL.endsWith('/api') && type === '/api') {
-      normalizedType = '';
-    } else if (this.baseURL.endsWith('/v1') && type === '/v1') {
-      normalizedType = '';
-    }
+    const normalizedBase = (this.baseURL || '').replace(/\/+$/, '');
+    const normalizedType = type
+      ? (type.startsWith('/') ? type : `/${type}`)
+      : '';
+    const effectiveType =
+      normalizedType && normalizedBase.endsWith(normalizedType)
+        ? ''
+        : normalizedType;
 
-    const url = joinUrl(this.baseURL, `${normalizedType}${endpoint}`);
+    const url = joinUrl(this.baseURL, `${effectiveType}${endpoint}`);
 
     console.log(`[API Service] Requesting from ${url}`);
     

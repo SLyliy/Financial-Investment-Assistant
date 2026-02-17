@@ -38,7 +38,7 @@ function AppShell() {
   return (
     <div className="min-h-screen bg-background font-sans antialiased flex flex-col">
       <Navbar />
-      <main className="flex-1 py-[64px] px-4">
+      <main className={`flex-1 px-4 ${path === '/landing-chat' ? 'p-0' : 'pt-32 pb-8'}`}>
         <Routes>
           <Route path="/" element={<ComprehensiveTable isLandingPage={true} />} />
           <Route path="/landing-chat" element={<LandingChat_new />} />
