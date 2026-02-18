@@ -66,6 +66,7 @@ function AppShell() {
           <Route path="/analysis/ticker" element={<TickerAnalyze />} />
           <Route path="/analysis/futures" element={<FuturesAnalyze />} />
           <Route path="/analysis/market-shake" element={<MarketShakePage />} />
+          <Route path="/market-shake" element={<MarketShakePage />} />
           <Route path="*" element={<Navigate to="/" replace />} />
           <Route path="/calendar" element={
             <ProtectedRoute>

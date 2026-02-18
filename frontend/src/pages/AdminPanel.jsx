@@ -5,8 +5,98 @@ import InfluencerCodesReport, { generateMockInfluencerAnalytics } from './Influe
 import SearchBar from '../components/SearchBar';
 import { fuzzyMatch } from '../utils/search';
 
+const MOCK_USERS = [
+  {
+    user_id: 1001,
+    username: 'demo_admin',
+    email: 'demo_admin@example.com',
+    role: 'admin',
+    full_name: 'Demo Admin',
+    is_active: true,
+    referral_code_used: null,
+    referred_influencer_name: null,
+    created_at: new Date().toISOString()
+  },
+  {
+    user_id: 1002,
+    username: 'alice_demo',
+    email: 'alice@example.com',
+    role: 'admin',
+    full_name: 'Alice Demo',
+    is_active: true,
+    referral_code_used: 'EMRE01',
+    referred_influencer_name: 'Emre',
+    created_at: new Date(Date.now() - 86400000 * 3).toISOString()
+  },
+  {
+    user_id: 1003,
+    username: 'bob_demo',
+    email: 'bob@example.com',
+    role: 'admin',
+    full_name: 'Bob Demo',
+    is_active: true,
+    referral_code_used: 'RAIYAN01',
+    referred_influencer_name: 'Raiyan',
+    created_at: new Date(Date.now() - 86400000 * 9).toISOString()
+  }
+];
+
+const MOCK_INFLUENCER_CODES = [
+  { influencer_id: 101, influencer_name: 'Emre', code: 'EMRE01', status: 'active', usage_count: 12, total_revenue_cents: 156000, commission_cents: 22800 },
+  { influencer_id: 102, influencer_name: 'Raiyan', code: 'RAIYAN01', status: 'active', usage_count: 8, total_revenue_cents: 91000, commission_cents: 12300 },
+  { influencer_id: 103, influencer_name: 'Hunter', code: 'HUNTER01', status: 'inactive', usage_count: 2, total_revenue_cents: 11000, commission_cents: 0 }
+];
+
+const formatReadableError = (message) => {
+  if (!message) return '';
+  if (message.includes('Failed to fetch')) {
+    return `${message} Possible causes: backend not running, wrong API host, or CORS/network blocked.`;
+  }
+  return message;
+};
+
+const SectionHeader = ({ title, subtitle, onRefresh = null, right = null }) => (
+  <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3">
+    <div>
+      <h2 className="text-lg font-semibold">{title}</h2>
+      {subtitle && <p className="text-xs text-muted-foreground">{subtitle}</p>}
+    </div>
+    <div className="flex items-center gap-2">
+      {right}
+      {typeof onRefresh === 'function' && (
+        <button
+          type="button"
+          className="px-3 py-2 text-xs border border-border rounded-md hover:bg-muted/40 transition"
+          onClick={onRefresh}
+        >
+          Refresh
+        </button>
+      )}
+    </div>
+  </div>
+);
+
+const SectionLoading = ({ label }) => (
+  <div className="rounded-lg border border-dashed border-border p-4 text-sm text-muted-foreground">
+    {label}
+  </div>
+);
+
+const SectionEmpty = ({ label }) => (
+  <div className="rounded-lg border border-dashed border-border p-4 text-sm text-muted-foreground">
+    {label}
+  </div>
+);
+
 const AdminPanel = () => {
   const apiBaseUrl = getApiBaseUrl();
+  const adminApiBaseUrl = useMemo(() => {
+    const trimmed = (apiBaseUrl || '').replace(/\/+$/, '');
+    if (trimmed.endsWith('/api')) {
+      return trimmed.slice(0, -4);
+    }
+    return trimmed;
+  }, [apiBaseUrl]);
   const token = useMemo(
     () => localStorage.getItem('cryptoai_access_token') || localStorage.getItem('access_token'),
     []
@@ -18,6 +108,11 @@ const AdminPanel = () => {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [success, setSuccess] = useState('');
+  const [sectionErrors, setSectionErrors] = useState({
+    users: '',
+    influencers: '',
+    revenue: ''
+  });
 
   const [newInfluencer, setNewInfluencer] = useState({ name: '', referral_code: '' });
   const [newUser, setNewUser] = useState({ username: '', email: '', password: '' });
@@ -31,11 +126,14 @@ const AdminPanel = () => {
   const [editInfluencer, setEditInfluencer] = useState(null);
   const [revenueRange, setRevenueRange] = useState('30d');
   const [useMockRevenue, setUseMockRevenue] = useState(
-    () => localStorage.getItem('admin_use_mock_revenue') === 'true'
+    () => localStorage.getItem('admin_use_mock_revenue') === 'true' || !token
   );
   const [influencerRange, setInfluencerRange] = useState('30d');
   const [useMockInfluencers, setUseMockInfluencers] = useState(
-    () => localStorage.getItem('admin_mock_influencers') === 'true'
+    () => localStorage.getItem('admin_mock_influencers') === 'true' || !token
+  );
+  const [useMockUsers, setUseMockUsers] = useState(
+    () => localStorage.getItem('admin_mock_users') === 'true' || !token
   );
   const [influencerSearchInput, setInfluencerSearchInput] = useState('');
   const [influencerSearchQuery, setInfluencerSearchQuery] = useState('');
@@ -43,6 +141,7 @@ const AdminPanel = () => {
   const [userSearchQuery, setUserSearchQuery] = useState('');
   const [revenueSearchInput, setRevenueSearchInput] = useState('');
   const [revenueSearchQuery, setRevenueSearchQuery] = useState('');
+  const [activeSectionRefresh, setActiveSectionRefresh] = useState('');
 
   const headers = useMemo(() => ({
     'Content-Type': 'application/json',
@@ -165,6 +264,31 @@ const AdminPanel = () => {
     return totals;
   }, [filteredRevenueDaily, revenueReport]);
 
+  const sectionState = useMemo(() => ({
+    influencers: {
+      loading: loading && activeSectionRefresh !== 'users' && activeSectionRefresh !== 'revenue',
+      error: sectionErrors.influencers,
+      empty: !loading && !sectionErrors.influencers && filteredInfluencerRows.length === 0,
+    },
+    users: {
+      loading: loading && activeSectionRefresh === 'users',
+      error: sectionErrors.users,
+      empty: !loading && !sectionErrors.users && filteredUsers.length === 0,
+    },
+    revenue: {
+      loading: loading && activeSectionRefresh === 'revenue',
+      error: sectionErrors.revenue,
+      empty: !loading && !sectionErrors.revenue && filteredRevenueByPlan.length === 0,
+    }
+  }), [
+    loading,
+    activeSectionRefresh,
+    sectionErrors,
+    filteredInfluencerRows.length,
+    filteredUsers.length,
+    filteredRevenueByPlan.length
+  ]);
+
   const mockRevenueReport = useMemo(() => {
     const today = new Date();
     const daily = [];
@@ -213,67 +337,130 @@ const AdminPanel = () => {
       bodyText = '';
     }
     const detail = bodyText ? ` - ${bodyText}` : '';
-    return `HTTP ${res.status} ${res.statusText}${detail}`;
+    return `HTTP ${res.status} ${res.statusText}${detail} (${res.url || 'unknown url'})`;
   };
 
-  const fetchAdminData = async (nextThresholdCents = thresholdCents, nextUseMock = useMockRevenue) => {
+  const fetchJson = async (url, options = {}) => {
+    let res;
+    try {
+      res = await fetch(url, {
+        credentials: 'include',
+        ...options
+      });
+    } catch (networkError) {
+      throw new Error(`Failed to fetch ${url}. Check backend status and browser network access.`);
+    }
+    if (!res.ok) {
+      throw new Error(await readResponseError(res));
+    }
+    return res.json();
+  };
+
+  const fetchAdminData = async (
+    nextThresholdCents = thresholdCents,
+    nextUseMock = useMockRevenue,
+    nextUseMockInfluencers = useMockInfluencers,
+    nextUseMockUsers = useMockUsers,
+    refreshScope = ''
+  ) => {
+    setActiveSectionRefresh(refreshScope);
     setLoading(true);
     setError('');
     setSuccess('');
+    setSectionErrors({ users: '', influencers: '', revenue: '' });
     try {
-      const usersUrl = joinUrl(apiBaseUrl, '/v1/admin/users');
-      const influencersUrl = joinUrl(
-        apiBaseUrl,
+      const usersUrl = joinUrl(adminApiBaseUrl, '/v1/admin/users');
+      const influencerCodesUrl = joinUrl(adminApiBaseUrl, '/v1/admin/influencer-codes');
+      const influencersFallbackUrl = joinUrl(
+        adminApiBaseUrl,
         `/v1/admin/influencers?commission_threshold_cents=${nextThresholdCents}`
       );
-      const revenueUrl = joinUrl(apiBaseUrl, '/v1/admin/revenue-report');
+      const revenueUrl = joinUrl(adminApiBaseUrl, '/v1/admin/revenue');
+      const revenueFallbackUrl = joinUrl(adminApiBaseUrl, '/v1/admin/revenue-report');
 
       console.log('[AdminPanel] API base URL:', apiBaseUrl);
       console.log('[AdminPanel] Request:', { method: 'GET', url: usersUrl, headers });
-      console.log('[AdminPanel] Request:', { method: 'GET', url: influencersUrl, headers });
+      console.log('[AdminPanel] Request:', { method: 'GET', url: influencerCodesUrl, headers });
       if (!nextUseMock) {
         console.log('[AdminPanel] Request:', { method: 'GET', url: revenueUrl, headers });
       }
 
-      const requestList = [
-        fetch(usersUrl, { headers }),
-        fetch(influencersUrl, { headers })
-      ];
-      if (!nextUseMock) {
-        requestList.push(fetch(revenueUrl, { headers }));
+      const usersDataPromise = nextUseMockUsers
+        ? Promise.resolve({ users: MOCK_USERS })
+        : fetchJson(usersUrl, { headers });
+      const codesPromise = nextUseMockInfluencers
+        ? Promise.resolve({ codes: MOCK_INFLUENCER_CODES })
+        : fetchJson(influencerCodesUrl, { headers }).catch(async () =>
+            fetchJson(influencersFallbackUrl, { headers })
+          );
+      const revenueDataPromise = nextUseMock
+        ? Promise.resolve(mockRevenueReport)
+        : fetchJson(revenueUrl, { headers }).catch(async () =>
+            fetchJson(revenueFallbackUrl, { headers })
+          );
+
+      const [usersResult, influencersResult, revenueResult] = await Promise.allSettled([
+        usersDataPromise,
+        codesPromise,
+        revenueDataPromise,
+      ]);
+
+      const nextSectionErrors = { users: '', influencers: '', revenue: '' };
+
+      if (usersResult.status === 'fulfilled') {
+        setUsers(usersResult.value?.users || []);
+      } else {
+        setUsers([]);
+        nextSectionErrors.users = formatReadableError(usersResult.reason?.message || 'Failed to load users.');
       }
 
-      const responses = await Promise.all(requestList);
-      const usersRes = responses[0];
-      const influencersRes = responses[1];
-      const revenueRes = nextUseMock ? null : responses[2];
-
-      if (!usersRes.ok) {
-        throw new Error(await readResponseError(usersRes));
+      if (influencersResult.status === 'fulfilled') {
+        const influencersData = influencersResult.value;
+        const rawCodes = Array.isArray(influencersData?.codes)
+          ? influencersData.codes
+          : Array.isArray(influencersData?.influencers)
+            ? influencersData.influencers
+            : [];
+        const normalizedInfluencers = rawCodes.map((row) => ({
+          id: row.influencer_id ?? row.id,
+          name: row.influencer_name ?? row.name ?? 'Unknown',
+          referral_code: row.code ?? row.referral_code ?? '',
+          status: row.status ?? (row.is_active ? 'active' : 'inactive'),
+          usage_count: Number(row.usage_count || 0),
+          total_revenue_cents: Number(row.total_revenue_cents || 0),
+          commission_cents: Number(row.commission_cents || 0),
+        }));
+        setInfluencers(normalizedInfluencers);
+      } else {
+        setInfluencers([]);
+        nextSectionErrors.influencers = formatReadableError(
+          influencersResult.reason?.message || 'Failed to load influencer codes.'
+        );
       }
-      if (!influencersRes.ok) {
-        throw new Error(await readResponseError(influencersRes));
-      }
-      if (!nextUseMock && !revenueRes.ok) {
-        throw new Error(await readResponseError(revenueRes));
+
+      if (revenueResult.status === 'fulfilled') {
+        setRevenueReport(revenueResult.value || null);
+      } else {
+        setRevenueReport(nextUseMock ? mockRevenueReport : null);
+        nextSectionErrors.revenue = formatReadableError(
+          revenueResult.reason?.message || 'Failed to load revenue report.'
+        );
       }
 
-      const usersData = await usersRes.json();
-      const influencersData = await influencersRes.json();
-      const revenueData = nextUseMock ? mockRevenueReport : await revenueRes.json();
-
-      setUsers(usersData.users || []);
-      setInfluencers(influencersData.influencers || []);
-      setRevenueReport(revenueData || null);
+      setSectionErrors(nextSectionErrors);
+      if (nextSectionErrors.users && nextSectionErrors.influencers && nextSectionErrors.revenue) {
+        setError('Failed to load admin data. You can enable mock toggles to continue demo.');
+      }
     } catch (err) {
-      setError(err.message || 'Failed to load admin data');
+      setError(formatReadableError(err.message || 'Failed to load admin data'));
     } finally {
       setLoading(false);
+      setActiveSectionRefresh('');
     }
   };
 
   useEffect(() => {
-    fetchAdminData();
+    fetchAdminData(thresholdCents, useMockRevenue, useMockInfluencers, useMockUsers, '');
   }, []);
 
   const handleCreateInfluencer = async () => {
@@ -281,15 +468,16 @@ const AdminPanel = () => {
     setError('');
     setSuccess('');
     try {
-      const res = await fetch(joinUrl(apiBaseUrl, '/v1/admin/influencers'), {
+      const res = await fetch(joinUrl(adminApiBaseUrl, '/v1/admin/influencers'), {
         method: 'POST',
+        credentials: 'include',
         headers,
         body: JSON.stringify(newInfluencer)
       });
-      if (!res.ok) throw new Error('Failed to create influencer');
+      if (!res.ok) throw new Error(await readResponseError(res));
       setNewInfluencer({ name: '', referral_code: '' });
       setSuccess('Influencer created successfully.');
-      fetchAdminData();
+      fetchAdminData(thresholdCents, useMockRevenue, useMockInfluencers, useMockUsers, 'influencers');
     } catch (err) {
       setError(err.message || 'Failed to create influencer');
     }
@@ -300,15 +488,16 @@ const AdminPanel = () => {
     setError('');
     setSuccess('');
     try {
-      const res = await fetch(joinUrl(apiBaseUrl, '/v1/admin/users'), {
+      const res = await fetch(joinUrl(adminApiBaseUrl, '/v1/admin/users'), {
         method: 'POST',
+        credentials: 'include',
         headers,
         body: JSON.stringify(newUser)
       });
-      if (!res.ok) throw new Error('Failed to create user');
+      if (!res.ok) throw new Error(await readResponseError(res));
       setNewUser({ username: '', email: '', password: '' });
       setSuccess('User created successfully.');
-      fetchAdminData();
+      fetchAdminData(thresholdCents, useMockRevenue, useMockInfluencers, useMockUsers, 'users');
     } catch (err) {
       setError(err.message || 'Failed to create user');
     }
@@ -319,15 +508,16 @@ const AdminPanel = () => {
     setError('');
     setSuccess('');
     try {
-      const res = await fetch(joinUrl(apiBaseUrl, `/v1/admin/users/${editUser.user_id}`), {
+      const res = await fetch(joinUrl(adminApiBaseUrl, `/v1/admin/users/${editUser.user_id}`), {
         method: 'PATCH',
+        credentials: 'include',
         headers,
         body: JSON.stringify(editUser)
       });
-      if (!res.ok) throw new Error('Failed to update user');
+      if (!res.ok) throw new Error(await readResponseError(res));
       setEditUser(null);
       setSuccess('User updated successfully.');
-      fetchAdminData();
+      fetchAdminData(thresholdCents, useMockRevenue, useMockInfluencers, useMockUsers, 'users');
     } catch (err) {
       setError(err.message || 'Failed to update user');
     }
@@ -338,13 +528,14 @@ const AdminPanel = () => {
     setError('');
     setSuccess('');
     try {
-      const res = await fetch(joinUrl(apiBaseUrl, `/v1/admin/users/${user.user_id}`), {
+      const res = await fetch(joinUrl(adminApiBaseUrl, `/v1/admin/users/${user.user_id}`), {
         method: 'DELETE',
+        credentials: 'include',
         headers
       });
-      if (!res.ok) throw new Error('Failed to delete user');
+      if (!res.ok) throw new Error(await readResponseError(res));
       setSuccess('User deleted.');
-      fetchAdminData();
+      fetchAdminData(thresholdCents, useMockRevenue, useMockInfluencers, useMockUsers, 'users');
     } catch (err) {
       setError(err.message || 'Failed to delete user');
     }
@@ -355,15 +546,16 @@ const AdminPanel = () => {
     setError('');
     setSuccess('');
     try {
-      const res = await fetch(joinUrl(apiBaseUrl, `/v1/admin/influencers/${editInfluencer.id}`), {
+      const res = await fetch(joinUrl(adminApiBaseUrl, `/v1/admin/influencers/${editInfluencer.id}`), {
         method: 'PATCH',
+        credentials: 'include',
         headers,
         body: JSON.stringify(editInfluencer)
       });
-      if (!res.ok) throw new Error('Failed to update influencer');
+      if (!res.ok) throw new Error(await readResponseError(res));
       setEditInfluencer(null);
       setSuccess('Influencer updated successfully.');
-      fetchAdminData();
+      fetchAdminData(thresholdCents, useMockRevenue, useMockInfluencers, useMockUsers, 'influencers');
     } catch (err) {
       setError(err.message || 'Failed to update influencer');
     }
@@ -374,13 +566,14 @@ const AdminPanel = () => {
     setError('');
     setSuccess('');
     try {
-      const res = await fetch(joinUrl(apiBaseUrl, `/v1/admin/influencers/${item.id}`), {
+      const res = await fetch(joinUrl(adminApiBaseUrl, `/v1/admin/influencers/${item.id}`), {
         method: 'DELETE',
+        credentials: 'include',
         headers
       });
-      if (!res.ok) throw new Error('Failed to delete influencer');
+      if (!res.ok) throw new Error(await readResponseError(res));
       setSuccess('Influencer deleted.');
-      fetchAdminData();
+      fetchAdminData(thresholdCents, useMockRevenue, useMockInfluencers, useMockUsers, 'influencers');
     } catch (err) {
       setError(err.message || 'Failed to delete influencer');
     }
@@ -392,14 +585,15 @@ const AdminPanel = () => {
     setError('');
     setSuccess('');
     try {
-      const res = await fetch(joinUrl(apiBaseUrl, `/v1/admin/influencers/${item.id}`), {
+      const res = await fetch(joinUrl(adminApiBaseUrl, `/v1/admin/influencers/${item.id}`), {
         method: 'PATCH',
+        credentials: 'include',
         headers,
         body: JSON.stringify({ status: nextStatus })
       });
-      if (!res.ok) throw new Error('Failed to update influencer status');
+      if (!res.ok) throw new Error(await readResponseError(res));
       setSuccess(`Influencer ${nextStatus}.`);
-      fetchAdminData();
+      fetchAdminData(thresholdCents, useMockRevenue, useMockInfluencers, useMockUsers, 'influencers');
     } catch (err) {
       setError(err.message || 'Failed to update influencer status');
     }
@@ -411,8 +605,11 @@ const AdminPanel = () => {
     setInfluencerUsersError('');
     setInfluencerUsersLoading(true);
     try {
-      const res = await fetch(joinUrl(apiBaseUrl, `/v1/admin/influencers/${item.id}/users`), { headers });
-      if (!res.ok) throw new Error('Failed to load influencer users');
+      const res = await fetch(joinUrl(adminApiBaseUrl, `/v1/admin/influencers/${item.id}/users`), {
+        credentials: 'include',
+        headers
+      });
+      if (!res.ok) throw new Error(await readResponseError(res));
       const data = await res.json();
       setInfluencerUsers(data.users || []);
     } catch (err) {
@@ -431,21 +628,36 @@ const AdminPanel = () => {
   }, [influencerUserSearch, influencerUsers]);
 
   const handleThresholdBlur = () => {
-    fetchAdminData(thresholdCents);
+    fetchAdminData(thresholdCents, useMockRevenue, useMockInfluencers, useMockUsers, 'influencers');
   };
 
   const handleToggleMockRevenue = () => {
     const nextValue = !useMockRevenue;
     setUseMockRevenue(nextValue);
     localStorage.setItem('admin_use_mock_revenue', String(nextValue));
-    fetchAdminData(thresholdCents, nextValue);
+    fetchAdminData(thresholdCents, nextValue, useMockInfluencers, useMockUsers, 'revenue');
   };
 
   const handleToggleMockInfluencers = () => {
     const nextValue = !useMockInfluencers;
     setUseMockInfluencers(nextValue);
     localStorage.setItem('admin_mock_influencers', String(nextValue));
+    fetchAdminData(thresholdCents, useMockRevenue, nextValue, useMockUsers, 'influencers');
   };
+
+  const handleToggleMockUsers = () => {
+    const nextValue = !useMockUsers;
+    setUseMockUsers(nextValue);
+    localStorage.setItem('admin_mock_users', String(nextValue));
+    fetchAdminData(thresholdCents, useMockRevenue, useMockInfluencers, nextValue, 'users');
+  };
+
+  const refreshInfluencersSection = () =>
+    fetchAdminData(thresholdCents, useMockRevenue, useMockInfluencers, useMockUsers, 'influencers');
+  const refreshUsersSection = () =>
+    fetchAdminData(thresholdCents, useMockRevenue, useMockInfluencers, useMockUsers, 'users');
+  const refreshRevenueSection = () =>
+    fetchAdminData(thresholdCents, useMockRevenue, useMockInfluencers, useMockUsers, 'revenue');
 
   useEffect(() => {
     if (useMockRevenue) {
@@ -461,9 +673,14 @@ const AdminPanel = () => {
           <p className="text-muted-foreground text-sm">User management, influencer tracking, revenue reporting.</p>
         </div>
 
+        <div className="bg-muted/30 border border-border rounded-lg px-4 py-3 text-xs text-muted-foreground">
+          API base URL: <span className="font-mono text-foreground">{adminApiBaseUrl || '(empty)'}</span>
+          <span className="ml-2">Avoid using container hostname in browser mode.</span>
+        </div>
+
         {error && (
           <div className="bg-red-50 border border-red-200 text-red-700 px-4 py-3 rounded-lg text-sm">
-            {error}
+            {formatReadableError(error)}
           </div>
         )}
         {success && (
@@ -472,7 +689,7 @@ const AdminPanel = () => {
           </div>
         )}
 
-        {loading && (
+        {loading && !activeSectionRefresh && (
           <div className="text-sm text-muted-foreground">Loading admin data...</div>
         )}
 
@@ -502,6 +719,11 @@ const AdminPanel = () => {
 
         <section className="bg-card border border-border rounded-xl p-6 space-y-4">
           <h2 className="text-lg font-semibold">Create Influencer</h2>
+          {useMockInfluencers && (
+            <div className="text-xs text-muted-foreground">
+              Mock influencer mode is enabled. Write operations are disabled.
+            </div>
+          )}
           <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
             <input
               className="px-3 py-2 border border-border rounded-md bg-background"
@@ -518,6 +740,7 @@ const AdminPanel = () => {
             <button
               className="px-4 py-2 rounded-md bg-primary text-primary-foreground font-medium"
               onClick={handleCreateInfluencer}
+              disabled={useMockInfluencers}
             >
               Add Influencer
             </button>
@@ -526,6 +749,11 @@ const AdminPanel = () => {
 
         <section className="bg-card border border-border rounded-xl p-6 space-y-4">
           <h2 className="text-lg font-semibold">Create User</h2>
+          {useMockUsers && (
+            <div className="text-xs text-muted-foreground">
+              Mock users mode is enabled. Write operations are disabled.
+            </div>
+          )}
           <div className="grid grid-cols-1 md:grid-cols-4 gap-3">
             <input
               className="px-3 py-2 border border-border rounded-md bg-background"
@@ -549,6 +777,7 @@ const AdminPanel = () => {
             <button
               className="px-4 py-2 rounded-md bg-primary text-primary-foreground font-medium"
               onClick={handleCreateUser}
+              disabled={useMockUsers}
             >
               Add User
             </button>
@@ -556,28 +785,55 @@ const AdminPanel = () => {
         </section>
 
         <section className="bg-card border border-border rounded-xl p-6 space-y-4">
-          <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
-            <div className="flex flex-col md:flex-row md:items-center gap-3">
-              <h2 className="text-lg font-semibold">Influencer Codes</h2>
-              <SearchBar
-                value={influencerSearchInput}
-                onValueChange={setInfluencerSearchInput}
-                onSearch={() => setInfluencerSearchQuery(influencerSearchInput)}
-                placeholder="Search name, code, status..."
-                className="md:w-80"
-              />
+          <SectionHeader
+            title="Influencer Codes"
+            subtitle="Manage code status, usage and commission preview."
+            onRefresh={refreshInfluencersSection}
+            right={(
+              <>
+                <SearchBar
+                  value={influencerSearchInput}
+                  onValueChange={setInfluencerSearchInput}
+                  onSearch={() => setInfluencerSearchQuery(influencerSearchInput)}
+                  placeholder="Search name, code, status..."
+                  className="md:w-80"
+                />
+                <div className="flex items-center gap-2 text-xs text-muted-foreground">
+                  <span>Mock data</span>
+                  <button
+                    className={`relative w-10 h-5 rounded-full transition ${
+                      useMockInfluencers ? 'bg-emerald-500' : 'bg-border'
+                    }`}
+                    onClick={handleToggleMockInfluencers}
+                    aria-label="Toggle mock influencer data"
+                  >
+                    <span
+                      className={`absolute top-0.5 left-0.5 h-4 w-4 rounded-full bg-white transition ${
+                        useMockInfluencers ? 'translate-x-5' : ''
+                      }`}
+                    />
+                  </button>
+                </div>
+                <div className="flex items-center gap-2 text-sm">
+                  <span className="text-muted-foreground">Commission threshold</span>
+                  <input
+                    className="px-3 py-2 border border-border rounded-md bg-background w-32"
+                    value={thresholdInput}
+                    onChange={(e) => setThresholdInput(e.target.value)}
+                    onBlur={handleThresholdBlur}
+                    placeholder="0"
+                  />
+                </div>
+              </>
+            )}
+          />
+          {sectionState.influencers.error && (
+            <div className="bg-red-50 border border-red-200 text-red-700 px-4 py-2 rounded text-sm">
+              {sectionState.influencers.error}
             </div>
-            <div className="flex items-center gap-2 text-sm">
-              <span className="text-muted-foreground">Commission threshold</span>
-              <input
-                className="px-3 py-2 border border-border rounded-md bg-background w-32"
-                value={thresholdInput}
-                onChange={(e) => setThresholdInput(e.target.value)}
-                onBlur={handleThresholdBlur}
-                placeholder="0"
-              />
-            </div>
-          </div>
+          )}
+          {sectionState.influencers.loading && <SectionLoading label="Loading influencer codes..." />}
+          {sectionState.influencers.empty && <SectionEmpty label="No influencer code records found." />}
           <div className="overflow-x-auto">
             <table className="min-w-full text-sm">
               <thead className="text-muted-foreground">
@@ -593,7 +849,7 @@ const AdminPanel = () => {
               </thead>
               <tbody>
                 {filteredInfluencerRows.map((item) => (
-                  <tr key={item.id} className="border-b border-border/60">
+                  <tr key={item.id} className="border-b border-border/60 hover:bg-muted/20 transition">
                     <td className="py-2">{item.name}</td>
                     <td className="py-2 font-mono">{item.referral_code}</td>
                     <td className="py-2">{item.status}</td>
@@ -610,12 +866,14 @@ const AdminPanel = () => {
                       <button
                         className="px-2 py-1 text-xs border border-border rounded"
                         onClick={() => setEditInfluencer({ ...item })}
+                        disabled={useMockInfluencers}
                       >
                         Edit
                       </button>
                       <button
                         className="px-2 py-1 text-xs border border-border rounded"
                         onClick={() => handleDeleteInfluencer(item)}
+                        disabled={useMockInfluencers}
                       >
                         Delete
                       </button>
@@ -623,6 +881,7 @@ const AdminPanel = () => {
                         <button
                           className="px-2 py-1 text-xs border border-border rounded"
                           onClick={() => handleToggleInfluencer(item)}
+                          disabled={useMockInfluencers}
                         >
                           {item.status === 'active' ? 'Disable' : 'Enable'}
                         </button>
@@ -643,16 +902,45 @@ const AdminPanel = () => {
         </section>
 
         <section className="bg-card border border-border rounded-xl p-6 space-y-4">
-          <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-3">
-            <h2 className="text-lg font-semibold">Recent Users</h2>
-            <SearchBar
-              value={userSearchInput}
-              onValueChange={setUserSearchInput}
-              onSearch={() => setUserSearchQuery(userSearchInput)}
-              placeholder="Search name, email, id..."
-              className="md:w-80"
-            />
-          </div>
+          <SectionHeader
+            title="Recent Users"
+            subtitle="Latest users from the auth table."
+            onRefresh={refreshUsersSection}
+            right={(
+              <>
+                <SearchBar
+                  value={userSearchInput}
+                  onValueChange={setUserSearchInput}
+                  onSearch={() => setUserSearchQuery(userSearchInput)}
+                  placeholder="Search name, email, id..."
+                  className="md:w-80"
+                />
+                <div className="flex items-center gap-2 text-xs text-muted-foreground">
+                  <span>Mock data</span>
+                  <button
+                    className={`relative w-10 h-5 rounded-full transition ${
+                      useMockUsers ? 'bg-emerald-500' : 'bg-border'
+                    }`}
+                    onClick={handleToggleMockUsers}
+                    aria-label="Toggle mock users data"
+                  >
+                    <span
+                      className={`absolute top-0.5 left-0.5 h-4 w-4 rounded-full bg-white transition ${
+                        useMockUsers ? 'translate-x-5' : ''
+                      }`}
+                    />
+                  </button>
+                </div>
+              </>
+            )}
+          />
+          {sectionState.users.error && (
+            <div className="bg-red-50 border border-red-200 text-red-700 px-4 py-2 rounded text-sm">
+              {sectionState.users.error}
+            </div>
+          )}
+          {sectionState.users.loading && <SectionLoading label="Loading users..." />}
+          {sectionState.users.empty && <SectionEmpty label="No user records found." />}
           <div className="overflow-x-auto">
             <table className="min-w-full text-sm">
               <thead className="text-muted-foreground">
@@ -670,7 +958,7 @@ const AdminPanel = () => {
               </thead>
               <tbody>
                 {filteredUsers.map((user) => (
-                  <tr key={user.user_id} className="border-b border-border/60">
+                  <tr key={user.user_id} className="border-b border-border/60 hover:bg-muted/20 transition">
                     <td className="py-2">{user.username}</td>
                     <td className="py-2">{user.email}</td>
                     <td className="py-2">{user.role}</td>
@@ -683,12 +971,14 @@ const AdminPanel = () => {
                       <button
                         className="px-2 py-1 text-xs border border-border rounded"
                         onClick={() => setEditUser({ ...user })}
+                        disabled={useMockUsers}
                       >
                         Edit
                       </button>
                       <button
                         className="px-2 py-1 text-xs border border-border rounded"
                         onClick={() => handleDeleteUser(user)}
+                        disabled={useMockUsers}
                       >
                         Delete
                       </button>
@@ -770,7 +1060,7 @@ const AdminPanel = () => {
                   </thead>
                   <tbody>
                     {filteredInfluencerUsers.map((user) => (
-                      <tr key={user.user_id} className="border-b border-border/60">
+                      <tr key={user.user_id} className="border-b border-border/60 hover:bg-muted/20 transition">
                         <td className="py-2">{user.username}</td>
                         <td className="py-2">{user.email}</td>
                         <td className="py-2">{user.full_name || '-'}</td>
@@ -793,45 +1083,54 @@ const AdminPanel = () => {
         )}
 
         <section className="bg-card border border-border rounded-xl p-6 space-y-4">
-          <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
-            <div className="flex flex-col md:flex-row md:items-center gap-3">
-              <h2 className="text-lg font-semibold">Revenue Report</h2>
-              <SearchBar
-                value={revenueSearchInput}
-                onValueChange={setRevenueSearchInput}
-                onSearch={() => setRevenueSearchQuery(revenueSearchInput)}
-                placeholder="Search user, email, transaction id, status..."
-                className="md:w-80"
-              />
-            </div>
-            <div className="flex items-center gap-3">
-              <div className="flex items-center gap-2 text-xs text-muted-foreground">
-                <span>Mock data</span>
-                <button
-                  className={`relative w-10 h-5 rounded-full transition ${
-                    useMockRevenue ? 'bg-emerald-500' : 'bg-border'
-                  }`}
-                  onClick={handleToggleMockRevenue}
-                  aria-label="Toggle mock revenue data"
-                >
-                  <span
-                    className={`absolute top-0.5 left-0.5 h-4 w-4 rounded-full bg-white transition ${
-                      useMockRevenue ? 'translate-x-5' : ''
+          <SectionHeader
+            title="Revenue Report"
+            subtitle="Summary, trend and plan split."
+            onRefresh={refreshRevenueSection}
+            right={(
+              <>
+                <SearchBar
+                  value={revenueSearchInput}
+                  onValueChange={setRevenueSearchInput}
+                  onSearch={() => setRevenueSearchQuery(revenueSearchInput)}
+                  placeholder="Search user, email, transaction id, status..."
+                  className="md:w-80"
+                />
+                <div className="flex items-center gap-2 text-xs text-muted-foreground">
+                  <span>Mock data</span>
+                  <button
+                    className={`relative w-10 h-5 rounded-full transition ${
+                      useMockRevenue ? 'bg-emerald-500' : 'bg-border'
                     }`}
-                  />
-                </button>
-              </div>
-              <select
-                className="px-3 py-2 border border-border rounded-md bg-background text-sm"
-                value={revenueRange}
-                onChange={(e) => setRevenueRange(e.target.value)}
-              >
-                <option value="7d">Last 7 days</option>
-                <option value="30d">Last 30 days</option>
-                <option value="custom">Custom</option>
-              </select>
+                    onClick={handleToggleMockRevenue}
+                    aria-label="Toggle mock revenue data"
+                  >
+                    <span
+                      className={`absolute top-0.5 left-0.5 h-4 w-4 rounded-full bg-white transition ${
+                        useMockRevenue ? 'translate-x-5' : ''
+                      }`}
+                    />
+                  </button>
+                </div>
+                <select
+                  className="px-3 py-2 border border-border rounded-md bg-background text-sm"
+                  value={revenueRange}
+                  onChange={(e) => setRevenueRange(e.target.value)}
+                >
+                  <option value="7d">Last 7 days</option>
+                  <option value="30d">Last 30 days</option>
+                  <option value="custom">Custom</option>
+                </select>
+              </>
+            )}
+          />
+          {sectionState.revenue.error && (
+            <div className="bg-red-50 border border-red-200 text-red-700 px-4 py-2 rounded text-sm">
+              {sectionState.revenue.error}
             </div>
-          </div>
+          )}
+          {sectionState.revenue.loading && <SectionLoading label="Loading revenue report..." />}
+          {sectionState.revenue.empty && <SectionEmpty label="No revenue rows found for current filters." />}
 
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             <div className="bg-background border border-border rounded-xl p-4">
@@ -887,7 +1186,7 @@ const AdminPanel = () => {
               </thead>
               <tbody>
                 {filteredRevenueByPlan.map((plan) => (
-                  <tr key={plan.plan_key} className="border-b border-border/60">
+                  <tr key={plan.plan_key} className="border-b border-border/60 hover:bg-muted/20 transition">
                     <td className="py-2">{plan.plan_key}</td>
                     <td className="py-2 text-right">{plan.count}</td>
                     <td className="py-2 text-right">{formatCurrency(plan.revenue_cents)}</td>
@@ -916,7 +1215,7 @@ const AdminPanel = () => {
                 </thead>
                 <tbody>
                   {(revenueReport?.daily || []).map((row) => (
-                    <tr key={row.date} className="border-b border-border/60">
+                    <tr key={row.date} className="border-b border-border/60 hover:bg-muted/20 transition">
                       <td className="py-2">{row.date}</td>
                       <td className="py-2 text-right">{row.transactions}</td>
                       <td className="py-2 text-right">{formatCurrency(row.revenue_cents)}</td>
@@ -941,6 +1240,7 @@ const AdminPanel = () => {
           onRangeChange={setInfluencerRange}
           mockAnalytics={mockInfluencerAnalytics}
         />
+
       </div>
 
       {editUser && (

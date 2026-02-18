@@ -110,6 +110,10 @@ const InfluencerCodesReport = ({
   mockAnalytics
 }) => {
   const apiBaseUrl = getApiBaseUrl();
+  const token = useMemo(
+    () => localStorage.getItem('cryptoai_access_token') || localStorage.getItem('access_token') || '',
+    []
+  );
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [data, setData] = useState(null);
@@ -135,7 +139,10 @@ const InfluencerCodesReport = ({
         }
 
         const url = joinUrl(apiBaseUrl, `/v1/admin/influencer-codes/analytics?range=${rangeDays}`);
-        const res = await fetch(url, { credentials: 'include' });
+        const res = await fetch(url, {
+          credentials: 'include',
+          headers: token ? { Authorization: `Bearer ${token}` } : {},
+        });
         if (!res.ok) {
           const body = await res.text();
           throw new Error(`HTTP ${res.status} ${res.statusText}${body ? ` - ${body}` : ''}`);

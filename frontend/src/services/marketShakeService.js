@@ -29,7 +29,7 @@ const request = async (path) => {
 
 export const marketShakeService = {
   getSummary() {
-    return request('/market-shake/summary');
+    return request('/api/market-shake/summary');
   },
 
   getEvents({
@@ -52,7 +52,7 @@ export const marketShakeService = {
       query.combinedBaseline = combinedBaseline;
     }
     const params = new URLSearchParams(query);
-    return request(`/market-shake/events?${params.toString()}`);
+    return request(`/api/market-shake/events?${params.toString()}`);
   },
 };
 

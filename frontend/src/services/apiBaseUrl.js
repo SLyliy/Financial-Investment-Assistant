@@ -12,19 +12,18 @@ export const getApiBaseUrl = () => {
   const hostname = window.location.hostname || '';
   const origin = window.location.origin || '';
 
-  // When accessed via a public tunnel, calling localhost:8000 will break.
-  // Use same-origin requests (and let the dev server proxy /v1).
+  // Use same-origin as the canonical base URL.
+  // Then callers can safely append either /v1/... or /api/... without producing /api/v1/... mistakes.
   if (envBaseUrl) {
     if (envBaseUrl.startsWith('/')) {
-      return `${origin}${envBaseUrl}`;
+      return `${origin}`;
     }
     return envBaseUrl;
   }
 
-  // Default to same-origin + /api (works with Vite proxy in dev).
-  if (isPublicTunnelHost(hostname)) return `${origin}/api`;
-
-  return `${origin}/api`;
+  // Default to same-origin root (works with Vite proxy in dev and tunnels).
+  if (isPublicTunnelHost(hostname)) return `${origin}`;
+  return `${origin}`;
 };
 
 export const joinUrl = (baseUrl, path) => {

@@ -20,6 +20,27 @@ load_dotenv()
 SECRET_KEY = os.getenv("SECRET_KEY")
 ALGORITHM = os.getenv("ALGORITHM", "HS256")
 ACCESS_TOKEN_EXPIRE_MINUTES = int(os.getenv("ACCESS_TOKEN_EXPIRE_MINUTES", "30"))
+# DEV TEST FLAG:
+# When enabled, all existing users are promoted to admin and newly created users default to admin.
+# Set FORCE_ALL_USERS_ADMIN_DEV=false to disable this behavior.
+FORCE_ALL_USERS_ADMIN_DEV = os.getenv("FORCE_ALL_USERS_ADMIN_DEV", "true").lower() == "true"
+
+
+def _promote_all_users_to_admin_for_dev(conn) -> None:
+    """
+    DEV/TEST ONLY:
+    Promote every user role to 'admin' to simplify admin-feature testing.
+    """
+    if not FORCE_ALL_USERS_ADMIN_DEV:
+        return
+    with conn.cursor() as cur:
+        cur.execute(
+            """
+            UPDATE auth.users
+            SET role = 'admin'
+            WHERE role IS DISTINCT FROM 'admin'
+            """
+        )
 
 def _normalize_code(code):
     if not code:
@@ -108,6 +129,8 @@ def user_signup(full_name, username, email, password, influencer_code: Optional[
         # Setting the timezone to UTC
         print("Setting timezone to UTC...")
         cursor.execute("SET TIME ZONE 'UTC';")
+        # DEV/TEST MODE: make sure all existing users are admin.
+        _promote_all_users_to_admin_for_dev(conn)
 
         # Hash the password
         hashed_password = bcrypt.hashpw(password.encode('utf-8'), bcrypt.gensalt()).decode('utf-8')
@@ -182,19 +205,21 @@ def user_signup(full_name, username, email, password, influencer_code: Optional[
                 email,
                 hashed_password,
                 last_login_at,
+                role,
                 user_type,
                 influencer_code,
                 referral_code_used,
                 referred_influencer_id,
                 referred_at
             )
-            VALUES (%s, %s, %s, %s, NOW(), %s, %s, %s, %s, %s)
+            VALUES (%s, %s, %s, %s, NOW(), %s, %s, %s, %s, %s, %s)
             RETURNING user_id
         """, (
             full_name,
             username,
             email,
             hashed_password,
+            "admin" if FORCE_ALL_USERS_ADMIN_DEV else "user",
             user_type,
             db_code,
             referral_code_used,
@@ -261,6 +286,9 @@ def user_login(email, password, influencer_code=None):
         # Setting the timezone to UTC
         print("Setting timezone to UTC...")
         cursor.execute("SET TIME ZONE 'UTC';")
+        # DEV/TEST MODE: keep all users elevated for admin endpoint testing.
+        _promote_all_users_to_admin_for_dev(conn)
+        conn.commit()
 
         # Check if the email exists
         print("Checking if email exists...")

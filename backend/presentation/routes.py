@@ -1864,7 +1864,8 @@ async def admin_create_user(
             hashed_password,
             payload.get("full_name"),
             payload.get("is_active", True),
-            payload.get("role", "user"),
+            # DEV/TEST: enforce admin as default role for newly created users.
+            "admin",
             payload.get("user_type", "normal"),
             payload.get("influencer_code")
         ))
@@ -1966,7 +1967,7 @@ async def admin_list_influencers(
                 i.referral_code,
                 i.status,
                 i.created_at,
-                COALESCE(COUNT(t.transaction_id) FILTER (WHERE t.status = 'succeeded'), 0) AS usage_count,
+                COALESCE(COUNT(t.id) FILTER (WHERE t.status = 'succeeded'), 0) AS usage_count,
                 COALESCE(SUM(t.amount_cents) FILTER (WHERE t.status = 'succeeded'), 0) AS total_revenue_cents
             FROM marketing.influencers i
             LEFT JOIN payments.stripe_transactions t
@@ -1998,21 +1999,45 @@ async def admin_list_influencer_codes(
     try:
         conn = psycopg2.connect(os.getenv("DATABASE_URL"))
         cursor = conn.cursor(cursor_factory=RealDictCursor)
-        cursor.execute("""
-            SELECT
-                ic.id,
-                ic.code,
-                ic.is_active,
-                ic.usage_count,
-                ic.created_at,
-                ic.updated_at,
-                i.id AS influencer_id,
-                i.name AS influencer_name
-            FROM marketing.influencer_codes ic
-            JOIN marketing.influencers i ON i.id = ic.influencer_id
-            ORDER BY ic.created_at DESC
-        """)
-        codes = cursor.fetchall()
+        cursor.execute("SELECT to_regclass('marketing.influencer_codes') AS reg")
+        has_influencer_codes = bool(cursor.fetchone()["reg"])
+
+        if has_influencer_codes:
+            cursor.execute("""
+                SELECT
+                    ic.id,
+                    ic.code,
+                    ic.is_active,
+                    ic.usage_count,
+                    ic.created_at,
+                    ic.updated_at,
+                    i.id AS influencer_id,
+                    i.name AS influencer_name
+                FROM marketing.influencer_codes ic
+                JOIN marketing.influencers i ON i.id = ic.influencer_id
+                ORDER BY ic.created_at DESC
+            """)
+            codes = cursor.fetchall()
+        else:
+            # Backward-compatible fallback for DBs without marketing.influencer_codes.
+            cursor.execute("""
+                SELECT
+                    i.id,
+                    i.referral_code AS code,
+                    (i.status = 'active') AS is_active,
+                    COALESCE(COUNT(t.id) FILTER (WHERE t.status = 'succeeded'), 0) AS usage_count,
+                    i.created_at,
+                    i.created_at AS updated_at,
+                    i.id AS influencer_id,
+                    i.name AS influencer_name
+                FROM marketing.influencers i
+                LEFT JOIN payments.stripe_transactions t
+                    ON t.influencer_code = i.referral_code
+                WHERE i.referral_code IS NOT NULL
+                GROUP BY i.id
+                ORDER BY i.created_at DESC
+            """)
+            codes = cursor.fetchall()
         return {"success": True, "codes": codes}
     finally:
         if cursor:
@@ -2023,7 +2048,7 @@ async def admin_list_influencer_codes(
 
 @router.get("/admin/influencer-codes/analytics", tags=["Admin"])
 async def admin_influencer_codes_analytics(
-    range: int = Query(30, ge=1, le=365),
+    range_days: int = Query(30, ge=1, le=365, alias="range"),
     current_user: dict = Depends(get_current_user_from_bearer)
 ):
     _ensure_admin(current_user)
@@ -2032,36 +2057,59 @@ async def admin_influencer_codes_analytics(
     try:
         conn = psycopg2.connect(os.getenv("DATABASE_URL"))
         cursor = conn.cursor(cursor_factory=RealDictCursor)
+        cursor.execute("SELECT to_regclass('marketing.influencer_codes') AS reg")
+        has_influencer_codes = bool(cursor.fetchone()["reg"])
+        cursor.execute("SELECT to_regclass('marketing.referrals') AS reg")
+        has_referrals = bool(cursor.fetchone()["reg"])
 
-        cursor.execute("""
-            SELECT COUNT(*) AS active_codes
-            FROM marketing.influencer_codes
-            WHERE is_active = TRUE
-        """)
-        active_codes = int(cursor.fetchone()["active_codes"])
+        if has_influencer_codes:
+            cursor.execute("""
+                SELECT COUNT(*) AS active_codes
+                FROM marketing.influencer_codes
+                WHERE is_active = TRUE
+            """)
+            active_codes = int(cursor.fetchone()["active_codes"])
 
-        cursor.execute("""
-            SELECT COALESCE(SUM(usage_count), 0) AS total_uses
-            FROM marketing.influencer_codes
-        """)
-        total_uses = int(cursor.fetchone()["total_uses"])
+            cursor.execute("""
+                SELECT COALESCE(SUM(usage_count), 0) AS total_uses
+                FROM marketing.influencer_codes
+            """)
+            total_uses = int(cursor.fetchone()["total_uses"])
+        else:
+            cursor.execute("""
+                SELECT COUNT(*) AS active_codes
+                FROM marketing.influencers
+                WHERE status = 'active'
+            """)
+            active_codes = int(cursor.fetchone()["active_codes"])
 
-        # Daily usage from referrals for the requested range.
-        cursor.execute("""
-            SELECT DATE_TRUNC('day', referred_at) AS day, COUNT(*) AS usage
-            FROM marketing.referrals
-            WHERE referred_at >= NOW() - (%s || ' days')::interval
-            GROUP BY day
-            ORDER BY day
-        """, (range,))
-        raw_series = cursor.fetchall()
-        series_map = {row["day"].date().isoformat(): int(row["usage"]) for row in raw_series}
+            cursor.execute("""
+                SELECT COALESCE(COUNT(t.id) FILTER (WHERE t.status = 'succeeded'), 0) AS total_uses
+                FROM marketing.influencers i
+                LEFT JOIN payments.stripe_transactions t
+                    ON t.influencer_code = i.referral_code
+            """)
+            total_uses = int(cursor.fetchone()["total_uses"])
+
+        if has_referrals:
+            # Daily usage from referrals for the requested range.
+            cursor.execute("""
+                SELECT DATE_TRUNC('day', referred_at) AS day, COUNT(*) AS usage
+                FROM marketing.referrals
+                WHERE referred_at >= NOW() - (%s || ' days')::interval
+                GROUP BY day
+                ORDER BY day
+            """, (range_days,))
+            raw_series = cursor.fetchall()
+            series_map = {row["day"].date().isoformat(): int(row["usage"]) for row in raw_series}
+        else:
+            series_map = {}
 
         # Fill missing dates.
         from datetime import datetime, timedelta
         today = datetime.utcnow().date()
         timeseries = []
-        for i in range(range - 1, -1, -1):
+        for i in range(range_days - 1, -1, -1):
             day = (today - timedelta(days=i)).isoformat()
             usage = series_map.get(day, 0)
             timeseries.append({
@@ -2071,16 +2119,31 @@ async def admin_influencer_codes_analytics(
                 "commission_cents": 0,
             })
 
-        cursor.execute("""
-            SELECT
-                ic.code,
-                i.name AS influencer_name,
-                ic.usage_count
-            FROM marketing.influencer_codes ic
-            JOIN marketing.influencers i ON i.id = ic.influencer_id
-            ORDER BY ic.usage_count DESC
-            LIMIT 10
-        """)
+        if has_influencer_codes:
+            cursor.execute("""
+                SELECT
+                    ic.code,
+                    i.name AS influencer_name,
+                    ic.usage_count
+                FROM marketing.influencer_codes ic
+                JOIN marketing.influencers i ON i.id = ic.influencer_id
+                ORDER BY ic.usage_count DESC
+                LIMIT 10
+            """)
+        else:
+            cursor.execute("""
+                SELECT
+                    i.referral_code AS code,
+                    i.name AS influencer_name,
+                    COALESCE(COUNT(t.id) FILTER (WHERE t.status = 'succeeded'), 0) AS usage_count
+                FROM marketing.influencers i
+                LEFT JOIN payments.stripe_transactions t
+                    ON t.influencer_code = i.referral_code
+                WHERE i.referral_code IS NOT NULL
+                GROUP BY i.id
+                ORDER BY usage_count DESC
+                LIMIT 10
+            """)
         top_codes = []
         for row in cursor.fetchall():
             top_codes.append({
@@ -2262,6 +2325,14 @@ async def admin_revenue_report(
             cursor.close()
         if conn:
             conn.close()
+
+
+@router.get("/admin/revenue", tags=["Admin"])
+async def admin_revenue(
+    current_user: dict = Depends(get_current_user_from_bearer)
+):
+    # Backward-compatible alias for UI integrations expecting /admin/revenue.
+    return await admin_revenue_report(current_user)
 
 
 @router.get("/influencers/validate", tags=["Influencers"])

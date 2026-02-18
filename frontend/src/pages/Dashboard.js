@@ -18,6 +18,8 @@ import SocialSentimentOverview from '../components/SocialSentimentOverview';
 import chartBg from './chartpattern1.png';
 import { apiService } from '../services/api';
 import CurrencyConverter from '../components/CurrencyConverter';
+import marketShakeService from '../services/marketShakeService';
+import { getApiBaseUrl, joinUrl } from '../services/apiBaseUrl';
 
 const Dashboard = () => {
   const { user, loading } = useAuth();
@@ -32,6 +34,9 @@ const Dashboard = () => {
   const [tickerData, setTickerData] = useState([]);
   const [loadingTickerData, setLoadingTickerData] = useState(false);
   const [currentScenario, setCurrentScenario] = useState(null);
+  const [marketShakeSummary, setMarketShakeSummary] = useState(null);
+  const [marketShakeIsMock, setMarketShakeIsMock] = useState(false);
+  const apiBaseUrl = getApiBaseUrl();
 
   const normalizeCoin = (c) => {
     if (!c) return null;
@@ -221,6 +226,25 @@ const Dashboard = () => {
     setUserPreferredCoins(coinSymbols);
   }, [user]);
 
+  const refreshMarketShakeSummary = useCallback(async () => {
+    try {
+      const result = await marketShakeService.getSummary();
+      const assets = Array.isArray(result?.assets) ? result.assets : [];
+      setMarketShakeSummary({
+        events_count: assets.length,
+        assets_count: assets.length,
+      });
+      setMarketShakeIsMock(String(sessionStorage.getItem('usingMockData')) === 'true');
+    } catch (err) {
+      console.warn('Market shake summary unavailable:', err?.message || err);
+      setMarketShakeSummary(null);
+    }
+  }, []);
+
+  useEffect(() => {
+    refreshMarketShakeSummary();
+  }, [refreshMarketShakeSummary]);
+
   // Fetch sentiment label for selected coin
   useEffect(() => {
     if (!selectedCoin?.symbol) {
@@ -252,7 +276,7 @@ const Dashboard = () => {
     currency: "USD"
   };
 
-  const res = await fetch("http://localhost:8000/api/billing/record-purchase", {
+  const res = await fetch(joinUrl(apiBaseUrl, "/api/billing/record-purchase"), {
     method: "POST",
     credentials: "include", // IMPORTANT: sends login cookie
     headers: { "Content-Type": "application/json" },
@@ -364,8 +388,17 @@ const Dashboard = () => {
 
                   {/* Row 2.5: Market Shake + Currency Converter */}
                   <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-                    <MarketShakePlaceholder />
+                    <MarketShakePlaceholder
+                      data={marketShakeSummary}
+                      isMock={marketShakeIsMock}
+                      onRefresh={refreshMarketShakeSummary}
+                    />
                     <CurrencyConverterCard />
+                  </div>
+
+                  {/* Disclaimer near Market Shake/Converter */}
+                  <div className="w-full">
+                    <RiskDisclaimer />
                   </div>
 
                   {/* Row 3: Trade Comparison */}
@@ -434,11 +467,6 @@ const Dashboard = () => {
                         </div>
                       </div>
                     </div>
-                  </div>
-
-                  {/* Disclaimer */}
-                  <div className="w-full">
-                    <RiskDisclaimer />
                   </div>
 
                 </div>
