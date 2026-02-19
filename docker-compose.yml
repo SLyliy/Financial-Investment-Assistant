@@ -39,7 +39,8 @@
     env_file:
       - .env
     environment:
-      - OTP_DEV_MODE=true
+      - OTP_DEV_MODE=false
+      - SMTP_FORCE_IPV4=true
       - MARKET_SHAKE_CSV_DIR=/app/data/csv
     volumes:
       - ./backend:/app

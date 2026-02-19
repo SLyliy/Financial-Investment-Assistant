@@ -74,6 +74,30 @@ def _send_via_smtp(to_email: str, code: str) -> None:
         server.send_message(msg)
 
 
+def _send_via_smtp_with_retry(to_email: str, code: str) -> None:
+    retries = max(1, _get_int_env("SMTP_SEND_RETRIES", 3))
+    base_delay = max(0, _get_int_env("SMTP_RETRY_DELAY_MS", 600)) / 1000.0
+    last_exc: Exception | None = None
+
+    for attempt in range(retries):
+        try:
+            _send_via_smtp(to_email, code)
+            return
+        except (socket.gaierror, OSError, TimeoutError, smtplib.SMTPException, RuntimeError) as exc:
+            last_exc = exc
+            err_no = getattr(exc, "errno", None)
+            retryable = (
+                isinstance(exc, (socket.gaierror, TimeoutError, smtplib.SMTPConnectError, smtplib.SMTPServerDisconnected))
+                or err_no in {-3, -2, 101, 110, 111}
+            )
+            if attempt == retries - 1 or not retryable:
+                raise
+            time.sleep(base_delay * (attempt + 1))
+
+    if last_exc:
+        raise last_exc
+
+
 def send_otp(email: str) -> Dict[str, Any]:
     ttl_seconds = _get_int_env("OTP_TTL_SECONDS", 300)
     min_interval = _get_int_env("OTP_MIN_INTERVAL_SECONDS", 60)
@@ -103,7 +127,7 @@ def send_otp(email: str) -> Dict[str, Any]:
 
     try:
         if os.getenv("SMTP_HOST"):
-            _send_via_smtp(email, code)
+            _send_via_smtp_with_retry(email, code)
         else:
             raise RuntimeError("SMTP configuration missing (SMTP_HOST/SMTP_USER/SMTP_PASS/SMTP_FROM)")
     except (OSError, TimeoutError, smtplib.SMTPException, RuntimeError) as exc:

@@ -1088,6 +1088,8 @@ async def get_preference_list(
 
 # Include presentation routes with /v1 prefix
 app.include_router(routes.router, prefix="/v1")
+# Compatibility mount for clients that call /api/v1/*
+app.include_router(routes.router, prefix="/api/v1")
 
 # ========== Reddit API Endpoints ==========
 @app.get("/api/reddit/subreddit/{subreddit}", tags=["Reddit"])

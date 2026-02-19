@@ -593,7 +593,9 @@ def get_user_by_email(email: str) -> Optional[Dict[str, Any]]:
                 username,
                 email,
                 last_login_at,
-                is_active
+                is_active,
+                user_type,
+                influencer_code
             FROM auth.users
             WHERE email = %s
         """,
