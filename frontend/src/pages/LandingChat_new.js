@@ -843,29 +843,31 @@ export default function LandingChat_new() {
    * Render
    * -------------------------------------- */
   return (
-    // 使用 fixed inset-0 配合 overflow-y-auto 实现全屏滚动，确保 Footer 在内容最底部
-    <div className="fixed inset-0 w-full h-full bg-[#02040a] font-sans selection:bg-blue-500/30 overflow-y-auto flex flex-col">
+    // Use normal document flow + dvh sizing to avoid overlap with global fixed Navbar on resize.
+    <div className="relative w-full min-h-[100dvh] bg-[#02040a] font-sans selection:bg-blue-500/30 overflow-x-hidden flex flex-col pt-24 md:pt-28">
       
       <DeepSpaceBackground />
 
       {/* flex-grow 确保内容区域撑开，将 Footer 推到底部 */}
       <div className={`relative z-10 mx-auto w-full max-w-7xl px-6 lg:px-10 flex-col flex-1 ${
         messages.length === 0 
-          ? 'flex items-center justify-center py-20 min-h-screen' // 首页状态：垂直居中
-          : 'flex justify-start pt-28 pb-8' // 聊天状态：从顶部开始，留出头部空间
+          ? 'flex items-center justify-center py-12 md:py-16 min-h-[calc(100dvh-14rem)]' // 首页状态：垂直居中
+          : 'flex justify-start pb-8' // 聊天状态：从顶部开始
       }`}>
         {/* -------------- Empty state (web) -------------- */}
         {messages.length === 0 ? (
           <div className="flex flex-col items-center w-full max-w-4xl mx-auto text-center">
             
             {/* Logo + Brand */}
-            <div className="flex items-center justify-center pr-40 -mb-24 gap-2">
+            <div className="flex flex-col md:flex-row items-center justify-center gap-2 md:pr-40 md:-mb-24">
                <img 
                  src={logoShield} 
                  alt="Safeguard Logo" 
                  className="h-96 w-96 object-contain filter drop-shadow-[0_0_15px_rgba(59,130,246,0.6)]" 
                />
-               <h2 className="text-5xl lg:text-5xl font-semibold text-white tracking-wide -ml-20">Safeguard AI</h2>
+               <h2 className="text-3xl sm:text-4xl md:text-5xl font-semibold text-white tracking-wide leading-tight text-center md:text-left md:-ml-20">
+                 Safeguard AI
+               </h2>
             </div>
             
 
@@ -975,7 +977,7 @@ export default function LandingChat_new() {
           </div>
         ) : (
           /* -------------- Chat state (web) -------------- */
-          <div className="w-full flex flex-col h-[75vh] lg:h-[80vh]">
+          <div className="w-full flex flex-col h-[calc(100dvh-14rem)] min-h-[460px]">
           <div className="w-full h-full"> 
             <div
               // 确保这里也是 flex flex-col h-full
