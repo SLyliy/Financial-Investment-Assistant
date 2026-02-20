@@ -30,18 +30,23 @@ function AppShell() {
   const path = location?.pathname || '/';
   
   // Logic to hide AI Chatbot button on certain pages
-  const hideAI = path.startsWith('/research') || path.startsWith('/ai-chat');
+  //const hideAI = path.startsWith('/research') || path.startsWith('/ai-chat');
+  const hideAI = path === '/' || path.startsWith('/ai-chat');
 
   // Logic to hide Footer on full-screen chat pages
-  const hideFooter = path === '/landing-chat' || path === '/ai-chat';
+  //const hideFooter = path === '/landing-chat' || path === '/ai-chat';
+  const hideFooter = path === '/' || path === '/ai-chat';
+
 
   return (
     <div className="min-h-screen bg-background font-sans antialiased flex flex-col">
       <Navbar />
       <main className={`flex-1 px-4 ${path === '/landing-chat' ? 'p-0' : 'pt-32 pb-8'}`}>
         <Routes>
-          <Route path="/" element={<ComprehensiveTable isLandingPage={true} />} />
+          <Route path="/" element={<LandingChat_new />} />
           <Route path="/landing-chat" element={<LandingChat_new />} />
+          //<Route path="/" element={<ComprehensiveTable isLandingPage={true} />} />
+          <Route path="/dashboard-table" element={<ComprehensiveTable />} />
           <Route path="/login" element={<Login />} />
           <Route path="/signup" element={<Signup />} />
           <Route path="/pricing" element={<Pricing />} />
