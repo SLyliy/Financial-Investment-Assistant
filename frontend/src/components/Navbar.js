@@ -174,15 +174,6 @@ const Navbar = () => {
                   </Button>
                 </motion.div>
 
-                <motion.div whileHover={{ scale: 1.05 }} whileTap={{ scale: 0.95 }}>
-                  <Button
-                    variant="secondary"
-                    onClick={() => navigate('/market-shake')}
-                  >
-                    Market Shake
-                  </Button>
-                </motion.div>
-
                 <DropdownMenu>
                   <DropdownMenuTrigger asChild>
                     <motion.div whileHover={{ scale: 1.05 }} whileTap={{ scale: 0.95 }}>
