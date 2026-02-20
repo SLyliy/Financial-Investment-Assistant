@@ -12,8 +12,9 @@ The models are organized into categories:
 - Response Models (success/failure responses)
 """
 
-from pydantic import BaseModel, EmailStr  # type: ignore
+from pydantic import BaseModel, EmailStr, ConfigDict  # type: ignore
 from typing import Optional, Dict, Any, List
+from pydantic import Field
 from enum import Enum
 
 
@@ -31,11 +32,13 @@ class UserRegisterRequest(BaseModel):
         password (str): User's password (should be hashed on the backend)
     """
 
+    model_config = ConfigDict(populate_by_name=True)
+
     full_name: str
     username: str
     email: EmailStr
     password: str
-    influencer_code: Optional[str] = None
+    influencer_code: Optional[str] = Field(default=None, alias="influencerCode")
 
 class DisclaimerAcceptRequest(BaseModel):
     session_id: str
@@ -58,6 +61,30 @@ class UserLoginRequest(BaseModel):
     email: EmailStr
     password: str
     influencer_code: Optional[str] = None
+
+
+class OtpSendRequest(BaseModel):
+    """
+    Request model for sending OTP to an email.
+    """
+    email: EmailStr
+
+
+class OtpVerifyRequest(BaseModel):
+    """
+    Request model for verifying OTP and issuing an IdP token.
+    """
+    email: EmailStr
+    code: str
+
+
+class OtpExchangeRequest(BaseModel):
+    """
+    Request model for exchanging IdP token for app JWT.
+    """
+    idp_token: str
+
+
 
 
 class UserLogoutRequest(BaseModel):
@@ -96,6 +123,16 @@ class UserResponse(BaseModel):
     is_active: bool
     user_type: str = "normal"
     influencer_code: Optional[str] = None
+
+
+class OtpExchangeResponse(BaseModel):
+    """
+    Response model for OTP login exchange.
+    """
+    success: bool
+    message: str
+    access_token: str
+    user: UserResponse
 
 
 class Exchange(str, Enum):
@@ -150,10 +187,16 @@ class UserPreferenceRequest(BaseModel):
         completedAt (str): Timestamp when the questionnaire was completed
     """
 
+    model_config = ConfigDict(extra="allow")
+
     answers: Dict[str, Any]
-    scores: Dict[str, Any]
+    scores: Dict[str, Any] = Field(default_factory=dict)
     completed: bool
     completedAt: str
+
+    # Compatibility fields used by the frontend payload
+    primaryRiskProfile: Optional[str] = None
+    riskAwareness: Optional[Dict[str, Any]] = None
 
 
 class UserPreferenceResponse(BaseModel):
@@ -259,3 +302,183 @@ class ComponentPreferenceGetResponse(BaseModel):
     success: bool
     message: str
     items: List[ComponentPreferenceItem] = []
+
+
+
+
+
+# ============================================================================
+# Stripe 支付相关模型（在文件末尾添加）
+# ============================================================================
+
+class PlanResponse(BaseModel):
+    """
+   Plan response model
+    
+    Used to return available plan list to frontend.
+    
+    Attributes:
+        plan_key (str): Unique plan identifier
+        tier (str): Plan tier (free, basic, premium, enterprise)
+        billing_cycle (str): Billing cycle (none, monthly, yearly)
+        price_cents (int): Price in cents
+        currency (str): Currency code (USD, EUR, etc.)
+        description (Optional[str]): Plan description
+        features (Dict[str, Any]): Feature list
+    """
+    plan_key: str
+    tier: str
+    billing_cycle: str
+    price_cents: int
+    currency: str
+    description: Optional[str] = None
+    features: Dict[str, Any]
+
+
+class CreateCheckoutSessionRequest(BaseModel):
+    """
+    Create Stripe Checkout session request
+    
+    Frontend calls this model to create payment session.
+    
+    Attributes:
+        plan_key (str): Plan identifier to purchase
+        success_url (str): Redirect URL after successful payment
+        cancel_url (str): Redirect URL after payment cancellation
+        customer_email (Optional[str]): Customer email (optional)
+    """
+    plan_key: str
+    success_url: str
+    cancel_url: str
+    customer_email: Optional[str] = None
+    influencer_code: Optional[str] = None
+
+
+class CreateCheckoutSessionResponse(BaseModel):
+    """
+    Create Stripe Checkout session response
+    
+    Returned to frontend for redirecting to Stripe payment page.
+    
+    Attributes:
+        session_id (str): Stripe Session ID
+        checkout_url (str): Stripe Checkout page URL
+        expires_at (int): Session expiration timestamp
+    """
+    session_id: str
+    checkout_url: str
+    expires_at: int
+
+
+class StripeTransactionResponse(BaseModel):
+    """
+    Stripe transaction record response
+    
+    Returns transaction details to frontend.
+    
+    Attributes:
+        id (int): Transaction ID
+        user_id (int): User ID
+        plan_key (str): Plan identifier
+        amount_cents (int): Amount in cents
+        currency (str): Currency code
+        status (str): Transaction status
+        payment_method_type (Optional[str]): Payment method type
+        card_last4 (Optional[str]): Last 4 digits of card
+        receipt_url (Optional[str]): Receipt URL
+        paid_at (Optional[str]): Payment timestamp
+        created_at (str): Creation timestamp
+    """
+    id: int
+    user_id: int
+    plan_key: str
+    amount_cents: int
+    currency: str
+    status: str
+    payment_method_type: Optional[str] = None
+    card_last4: Optional[str] = None
+    receipt_url: Optional[str] = None
+    paid_at: Optional[str] = None
+    created_at: str
+
+
+class SubscriptionResponse(BaseModel):
+    """
+    Subscription response model
+    
+    Returns user's current subscription details.
+    
+    Attributes:
+        subscription_id (int): Subscription ID
+        user_id (int): User ID
+        plan_key (str): Plan identifier
+        status (str): Subscription status (active, expired, cancelled)
+        start_at (str): Start timestamp
+        end_at (Optional[str]): End timestamp
+        auto_renew (bool): Whether auto-renewal is enabled
+        days_remaining (Optional[int]): Days remaining
+    """
+    subscription_id: int
+    user_id: int
+    plan_key: str
+    status: str
+    start_at: str
+    end_at: Optional[str] = None
+    auto_renew: bool
+    days_remaining: Optional[int] = None
+
+
+class UserSubscriptionDetailResponse(BaseModel):
+    """
+   User subscription detailed information response
+    
+    Contains complete subscription and plan information.
+    
+    Attributes:
+        has_subscription (bool): Whether user has a subscription
+        plan_tier (str): Plan tier level
+        plan_key (Optional[str]): Plan identifier
+        billing_cycle (Optional[str]): Billing cycle
+        status (Optional[str]): Subscription status
+        start_at (Optional[str]): Start timestamp
+        end_at (Optional[str]): End timestamp
+        days_remaining (Optional[int]): Days remaining
+        auto_renew (Optional[bool]): Whether auto-renewal is enabled
+        features (Optional[Dict[str, Any]]): Feature list
+    """
+    has_subscription: bool
+    plan_tier: str
+    plan_key: Optional[str] = None
+    billing_cycle: Optional[str] = None
+    status: Optional[str] = None
+    start_at: Optional[str] = None
+    end_at: Optional[str] = None
+    days_remaining: Optional[int] = None
+    auto_renew: Optional[bool] = None
+    features: Optional[Dict[str, Any]] = None
+
+
+class CancelSubscriptionRequest(BaseModel):
+    """
+    Cancel subscription request
+    
+    Attributes:
+        cancel_at_period_end (bool): Whether to cancel at period end (default True)
+    """
+    cancel_at_period_end: bool = True
+
+
+
+# ============================================================================
+# Payment Intent request/response models
+# ============================================================================
+
+class CreatePaymentIntentRequest(BaseModel):
+    """Create Payment Intent request."""
+    plan_key: str
+    currency: str = "usd"
+    influencer_code: Optional[str] = None
+
+class ConfirmPaymentRequest(BaseModel):
+    """Confirm payment request."""
+    payment_intent_id: str

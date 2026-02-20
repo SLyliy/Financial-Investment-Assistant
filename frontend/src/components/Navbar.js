@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { motion } from 'framer-motion';
 import { Link, useNavigate, useLocation } from 'react-router-dom';
+import logoShield from '../picture/logo_shield.png'; 
 import { 
   FaBitcoin, 
   FaBars, 
@@ -107,9 +108,15 @@ const Navbar = () => {
         <div className="flex items-center justify-between">
           <div className="flex items-center gap-4">
             <motion.div whileHover={{ scale: 1.05 }} whileTap={{ scale: 0.95 }}>
+              {/* Use shared Logo component to keep branding consistent */}
               <Link to="/" className="flex items-center gap-2">
-                <FaBitcoin className="text-3xl text-indigo-500 drop-shadow-[0_0_10px_rgba(102,126,234,0.5)]" />
-                <span className="text-xl font-bold bg-gradient-to-r from-indigo-500 to-purple-600 bg-clip-text text-transparent">
+                {/* 替换 FaBitcoin 为 img */}
+                <img 
+                  src={logoShield} 
+                  alt="Safeguard Logo" 
+                  className="h-20 w-20 object-contain drop-shadow-[0_0_10px_rgba(102,126,234,0.5)] -mr-5" 
+                />
+                <span className="text-xl font-bold bg-gradient-to-r from-indigo-500 to-purple-600 bg-clip-text text-transparent ">
                   Safe Guard
                 </span>
               </Link>
@@ -152,13 +159,33 @@ const Navbar = () => {
           <div className="hidden md:flex items-center gap-3">
             {user ? (
               <>
-                <motion.div whileHover={{ scale: 1.05 }} whileTap={{ scale: 0.95 }}>
-                  <Button 
-                    variant="outline" 
-                    onClick={() => navigate('/userguide')}
-                    className="bg-indigo-500/20 border-indigo-500/50 hover:bg-indigo-500/30 hover:border-indigo-500/70 text-base font-semibold"
-                  >
+              <motion.div whileHover={{ scale: 1.05 }} whileTap={{ scale: 0.95 }}>
+                <Button 
+                  variant="outline" 
+                  onClick={() => navigate('/landing-chat')}
+                  className="bg-indigo-500/20 border-indigo-500/50 hover:bg-indigo-500/30 hover:border-indigo-500/70 text-base font-semibold"
+                >
+                  Chat
+                </Button>
+              </motion.div>
+
+              <motion.div whileHover={{ scale: 1.05 }} whileTap={{ scale: 0.95 }}>
+                <Button 
+                  variant="outline" 
+                  onClick={() => navigate('/userguide')}
+                  className="bg-indigo-500/20 border-indigo-500/50 hover:bg-indigo-500/30 hover:border-indigo-500/70 text-base font-semibold"
+                >
                     Guide
+                  </Button>
+                </motion.div>
+
+                <motion.div whileHover={{ scale: 1.05 }} whileTap={{ scale: 0.95 }}>
+                <Button 
+                  variant="outline" 
+                  onClick={() => navigate('/pricing')}
+                  className="bg-indigo-500/20 border-indigo-500/50 hover:bg-indigo-500/30 hover:border-indigo-500/70 text-base font-semibold"
+                >
+                    Pricing
                   </Button>
                 </motion.div>
 
@@ -171,6 +198,12 @@ const Navbar = () => {
                 <motion.div whileHover={{ scale: 1.05 }} whileTap={{ scale: 0.95 }}>
                   <Button variant="secondary" onClick={() => navigate('/dashboard')}>
                     Dashboard
+                  </Button>
+                </motion.div>
+
+                <motion.div whileHover={{ scale: 1.05 }} whileTap={{ scale: 0.95 }}>
+                  <Button variant="secondary" onClick={() => navigate('/analysis/market-shake')}>
+                    Market Shake
                   </Button>
                 </motion.div>
 
@@ -204,10 +237,6 @@ const Navbar = () => {
                       <FaCog className="text-base" />
                       <span>Preferences</span>
                     </DropdownMenuItem>
-                    <DropdownMenuItem onClick={() => navigate('/profile')}>
-                      <FaUser className="text-base" />
-                      <span>Profile</span>
-                    </DropdownMenuItem>
                     <DropdownMenuItem onClick={() => navigate('/pricing')}>
                       <FaCreditCard className="text-base" />
                       <span>Pricing</span>
@@ -225,19 +254,44 @@ const Navbar = () => {
               </>
             ) : (
               <>
-                <motion.div whileHover={{ scale: 1.05 }} whileTap={{ scale: 0.95 }}>
-                  <Button 
-                    variant="outline" 
-                    onClick={() => navigate('/userguide')}
-                    className="bg-indigo-500/20 border-indigo-500/50 hover:bg-indigo-500/30 hover:border-indigo-500/70 text-base font-semibold"
-                  >
+              <motion.div whileHover={{ scale: 1.05 }} whileTap={{ scale: 0.95 }}>
+                <Button 
+                  variant="outline" 
+                  onClick={() => navigate('/landing-chat')}
+                  className="bg-indigo-500/20 border-indigo-500/50 hover:bg-indigo-500/30 hover:border-indigo-500/70 text-base font-semibold"
+                >
+                  Chat
+                </Button>
+              </motion.div>
+
+              <motion.div whileHover={{ scale: 1.05 }} whileTap={{ scale: 0.95 }}>
+                <Button 
+                  variant="outline" 
+                  onClick={() => navigate('/userguide')}
+                  className="bg-indigo-500/20 border-indigo-500/50 hover:bg-indigo-500/30 hover:border-indigo-500/70 text-base font-semibold"
+                >
                     Guide
+                  </Button>
+                </motion.div>
+
+                <motion.div whileHover={{ scale: 1.05 }} whileTap={{ scale: 0.95 }}>
+                <Button 
+                  variant="outline" 
+                  onClick={() => navigate('/pricing')}
+                  className="bg-indigo-500/20 border-indigo-500/50 hover:bg-indigo-500/30 hover:border-indigo-500/70 text-base font-semibold"
+                >
+                    Pricing
                   </Button>
                 </motion.div>
 
                 <motion.div whileHover={{ scale: 1.05 }} whileTap={{ scale: 0.95 }}>
                   <Button variant="secondary" onClick={() => navigate('/login')}>
                     Log In
+                  </Button>
+                </motion.div>
+                <motion.div whileHover={{ scale: 1.05 }} whileTap={{ scale: 0.95 }}>
+                  <Button variant="secondary" onClick={() => navigate('/analysis/market-shake')}>
+                    Market Shake
                   </Button>
                 </motion.div>
                 <motion.div whileHover={{ scale: 1.05 }} whileTap={{ scale: 0.95 }}>
@@ -296,7 +350,13 @@ const Navbar = () => {
                           </div>
                         </div>
                       )}
-
+                       <Button 
+                        variant="outline" 
+                        onClick={() => { navigate('/landing-chat'); setIsOpen(false); }} 
+                        className="w-full bg-indigo-500/20 border-indigo-500/50 hover:bg-indigo-500/30 hover:border-indigo-500/70 text-base font-semibold"
+                      >
+                        Chat
+                      </Button>
                       <Button 
                         variant="outline" 
                         onClick={() => { navigate('/userguide'); setIsOpen(false); }} 
@@ -310,6 +370,9 @@ const Navbar = () => {
                       </Button>
                       <Button variant="secondary" onClick={() => { navigate('/dashboard'); setIsOpen(false); }} className="w-full">
                         Dashboard
+                      </Button>
+                      <Button variant="secondary" onClick={() => { navigate('/analysis/market-shake'); setIsOpen(false); }} className="w-full">
+                        Market Shake
                       </Button>
                       <Button variant="secondary" onClick={() => { navigate('/preferences'); setIsOpen(false); }} className="w-full justify-start">
                         <FaCog />
@@ -330,7 +393,13 @@ const Navbar = () => {
                         <span className="text-sm text-muted-foreground">Theme</span>
                         <ModeToggle />
                       </div>
-
+                      <Button 
+                        variant="outline" 
+                        onClick={() => { navigate('/landing-chat'); setIsOpen(false); }} 
+                        className="w-full bg-indigo-500/20 border-indigo-500/50 hover:bg-indigo-500/30 hover:border-indigo-500/70 text-base font-semibold"
+                      >
+                        Chat
+                      </Button>
                       <Button 
                         variant="outline" 
                         onClick={() => { navigate('/userguide'); setIsOpen(false); }} 
@@ -339,8 +408,19 @@ const Navbar = () => {
                         User Guide
                       </Button>
 
+                      <Button 
+                        variant="outline" 
+                        onClick={() => { navigate('/pricing'); setIsOpen(false); }} 
+                        className="w-full bg-indigo-500/20 border-indigo-500/50 hover:bg-indigo-500/30 hover:border-indigo-500/70 text-base font-semibold"
+                      >
+                        Pricing
+                      </Button>
+
                       <Button variant="secondary" onClick={() => { navigate('/login'); setIsOpen(false); }} className="w-full">
                         Log In
+                      </Button>
+                      <Button variant="secondary" onClick={() => { navigate('/analysis/market-shake'); setIsOpen(false); }} className="w-full">
+                        Market Shake
                       </Button>
                       <Button onClick={() => { navigate('/signup'); setIsOpen(false); }} className="w-full">
                         Sign Up

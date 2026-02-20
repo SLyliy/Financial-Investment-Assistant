@@ -108,7 +108,68 @@ export const AuthProvider = ({ children }) => {
     }
   };
 
-  const signup = async (email, password, name, username, influencerCode = "") => {
+  const sendOtp = async (email) => {
+    try {
+      const response = await apiService.sendOtp(email);
+      return {
+        success: response.success || response.ok,
+        message: response.message || 'OTP sent',
+        dev_otp: response.dev_otp,
+      };
+    } catch (error) {
+      return { success: false, message: error.message || 'Failed to send OTP' };
+    }
+  };
+
+  const sendSignupOtp = async (email) => {
+    try {
+      const response = await apiService.sendSignupOtp(email);
+      return {
+        success: response.success || response.ok,
+        message: response.message || 'OTP sent',
+        dev_otp: response.dev_otp,
+      };
+    } catch (error) {
+      return { success: false, message: error.message || 'Failed to send OTP' };
+    }
+  };
+
+  const verifySignupOtp = async (email, code) => {
+    try {
+      const response = await apiService.verifySignupOtp(email, code);
+      return { success: true, message: response.message || 'Email verified' };
+    } catch (error) {
+      return { success: false, message: error.message || 'OTP verification failed' };
+    }
+  };
+
+  const verifyOtpLogin = async (email, code) => {
+    try {
+      const verifyResp = await apiService.verifyOtp(email, code);
+      const idpToken = verifyResp.idp_token;
+      const exchangeResp = await apiService.exchangeOtp(idpToken);
+
+      const userData = {
+        user_id: exchangeResp.user.user_id,
+        email: exchangeResp.user.email,
+        name: exchangeResp.user.full_name,
+        username: exchangeResp.user.username,
+        is_active: exchangeResp.user.is_active,
+        preferences: null,
+      };
+
+      setAccessToken(exchangeResp.access_token);
+      localStorage.setItem('cryptoai_access_token', exchangeResp.access_token);
+      localStorage.setItem('cryptoai_username', exchangeResp.user.username);
+      setUser(userData);
+
+      return { success: true, message: exchangeResp.message, hasPreferences: false };
+    } catch (error) {
+      return { success: false, message: error.message || 'OTP login failed' };
+    }
+  };
+
+  const signup = async (email, password, name, username, influencerCode = null) => {
     try {
       const response = await apiService.register({ email, password, name, username, influencerCode });
       
@@ -174,6 +235,10 @@ export const AuthProvider = ({ children }) => {
   const value = {
     user,
     login,
+    sendOtp,
+    verifyOtpLogin,
+    sendSignupOtp,
+    verifySignupOtp,
     signup,
     logout,
     loading,

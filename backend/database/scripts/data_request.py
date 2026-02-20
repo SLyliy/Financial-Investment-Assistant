@@ -557,6 +557,48 @@ def get_curr_social(last_day=False):
         if "conn" in locals() and conn:
             conn.close()
 
+def get_social_posts(start_time=None, end_time=None, limit=1000):
+    conn = None
+    cursor = None
+    try:
+        conn = _get_conn()
+        cursor = conn.cursor()
+        where = []
+        params = []
+
+        if start_time:
+            where.append("posted_at >= %s")
+            params.append(start_time)
+        if end_time:
+            where.append("posted_at <= %s")
+            params.append(end_time)
+
+        sql = f"""
+            SELECT
+                title,
+                content,
+                comments,
+                posted_at
+            FROM clean_data.clean_social
+            {"WHERE " + " AND ".join(where) if where else ""}
+            ORDER BY posted_at DESC
+        """
+
+        if limit:
+            sql += " LIMIT %s"
+            params.append(limit)
+
+        cursor.execute(sql, tuple(params))
+        return _df_from_cursor(cursor)
+    except Exception as e:
+        print(f"Error fetching social posts: {e}")
+        return None
+    finally:
+        if cursor:
+            cursor.close()
+        if conn:
+            conn.close()
+
 
 # This function returns the last historic run
 def get_last_historic_run():

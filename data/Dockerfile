@@ -1,5 +1,5 @@
 # CMD ["python", "data/scheduler.py"]
-FROM python:3.11-slim
+FROM python:3.11-slim-bookworm
 
 WORKDIR /app
 
@@ -10,7 +10,13 @@ ENV PYTHONUNBUFFERED=1 \
 WORKDIR /app
 
 # Install PostgreSQL client and build tools
-RUN apt-get update && apt-get install -y --no-install-recommends \
+RUN rm -f /etc/apt/sources.list.d/debian.sources && \
+printf "deb https://deb.debian.org/debian bookworm main contrib non-free non-free-firmware\n\
+deb https://deb.debian.org/debian bookworm-updates main contrib non-free non-free-firmware\n\
+deb https://security.debian.org/debian-security bookworm-security main contrib non-free non-free-firmware\n" \
+> /etc/apt/sources.list \
+    && apt-get -o Acquire::Retries=5 update \
+    && apt-get -o Acquire::Retries=5 install -y --fix-missing --no-install-recommends \
     bash \
     ca-certificates \
     curl \
@@ -19,6 +25,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     gcc \
     g++ \
     python3-dev \
+    libc6-dev \
     dos2unix \
   && rm -rf /var/lib/apt/lists/*
 
@@ -42,3 +49,4 @@ COPY . .
 RUN dos2unix /app/data/wait-for-db-init.sh && chmod +x /app/data/wait-for-db-init.sh
 
 CMD ["bash", "/app/data/wait-for-db-init.sh"]
+

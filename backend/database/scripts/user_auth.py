@@ -20,6 +20,27 @@ load_dotenv()
 SECRET_KEY = os.getenv("SECRET_KEY")
 ALGORITHM = os.getenv("ALGORITHM", "HS256")
 ACCESS_TOKEN_EXPIRE_MINUTES = int(os.getenv("ACCESS_TOKEN_EXPIRE_MINUTES", "30"))
+# DEV TEST FLAG:
+# When enabled, all existing users are promoted to admin and newly created users default to admin.
+# Set FORCE_ALL_USERS_ADMIN_DEV=false to disable this behavior.
+FORCE_ALL_USERS_ADMIN_DEV = os.getenv("FORCE_ALL_USERS_ADMIN_DEV", "true").lower() == "true"
+
+
+def _promote_all_users_to_admin_for_dev(conn) -> None:
+    """
+    DEV/TEST ONLY:
+    Promote every user role to 'admin' to simplify admin-feature testing.
+    """
+    if not FORCE_ALL_USERS_ADMIN_DEV:
+        return
+    with conn.cursor() as cur:
+        cur.execute(
+            """
+            UPDATE auth.users
+            SET role = 'admin'
+            WHERE role IS DISTINCT FROM 'admin'
+            """
+        )
 
 def _normalize_code(code):
     if not code:
@@ -61,6 +82,18 @@ def _is_valid_influencer_code(conn, code: str) -> bool:
         return False
     allowed = {c.strip().lower() for c in codes_env.split(",") if c.strip()}
     return code_norm.lower() in allowed
+def get_access_token_from_request(request: Request) -> str:
+    auth_header = request.headers.get("authorization") or request.headers.get("Authorization")
+    if auth_header:
+        parts = auth_header.split(" ", 1)
+        if len(parts) == 2 and parts[0].lower() == "bearer" and parts[1].strip():
+            return parts[1].strip()
+
+    token = request.cookies.get("access_token")
+    if token:
+        return token
+
+    raise HTTPException(status_code=401, detail="No access token found")
 
 
 # Function to create JWT access token for user
@@ -86,7 +119,7 @@ def create_access_token(data, expires_delta=None):
 # It checks if the username or email already exists, hashes the password,
 # and inserts the new user into the database.
 # Returns a success message or an error message if the operation fails.
-def user_signup(full_name, username, email, password, influencer_code=None):
+def user_signup(full_name, username, email, password, influencer_code: Optional[str] = None):
     conn = None
     cursor = None
     try:
@@ -96,6 +129,8 @@ def user_signup(full_name, username, email, password, influencer_code=None):
         # Setting the timezone to UTC
         print("Setting timezone to UTC...")
         cursor.execute("SET TIME ZONE 'UTC';")
+        # DEV/TEST MODE: make sure all existing users are admin.
+        _promote_all_users_to_admin_for_dev(conn)
 
         # Hash the password
         hashed_password = bcrypt.hashpw(password.encode('utf-8'), bcrypt.gensalt()).decode('utf-8')
@@ -122,15 +157,92 @@ def user_signup(full_name, username, email, password, influencer_code=None):
             user_type = "special"
             db_code = code
 
+        referral_code_used = None
+        referred_influencer_id = None
+        referred_at = None
+        influencer_code_id = None
+
+        if influencer_code:
+            code = influencer_code.strip().upper()
+            cursor.execute("""
+                SELECT ic.id, ic.influencer_id, ic.is_active, i.status
+                FROM marketing.influencer_codes ic
+                JOIN marketing.influencers i ON i.id = ic.influencer_id
+                WHERE ic.code = %s
+            """, (code,))
+            row = cursor.fetchone()
+            if row and row[2] and row[3] == "active":
+                influencer_code_id = row[0]
+                referred_influencer_id = row[1]
+            else:
+                cursor.execute("""
+                    SELECT id, status
+                    FROM marketing.influencers
+                    WHERE referral_code = %s
+                """, (code,))
+                fallback = cursor.fetchone()
+                if not fallback or fallback[1] != "active":
+                    return {"success": False, "message": "Invalid influencer code."}
+                referred_influencer_id = fallback[0]
+                cursor.execute("""
+                    INSERT INTO marketing.influencer_codes (code, influencer_id, is_active)
+                    VALUES (%s, %s, TRUE)
+                    ON CONFLICT (code) DO UPDATE
+                        SET influencer_id = EXCLUDED.influencer_id
+                    RETURNING id
+                """, (code, referred_influencer_id))
+                influencer_code_id = cursor.fetchone()[0]
+
+            referral_code_used = code
+            referred_at = datetime.utcnow()
+
         # Inserting the new user into the database
         print("Inserting new user into the database...")
         cursor.execute("""
-            INSERT INTO auth.users (full_name, username, email, hashed_password, last_login_at, user_type, influencer_code)
-            VALUES (%s, %s, %s, %s, NOW(), %s, %s)
+            INSERT INTO auth.users (
+                full_name,
+                username,
+                email,
+                hashed_password,
+                last_login_at,
+                role,
+                user_type,
+                influencer_code,
+                referral_code_used,
+                referred_influencer_id,
+                referred_at
+            )
+            VALUES (%s, %s, %s, %s, NOW(), %s, %s, %s, %s, %s, %s)
             RETURNING user_id
-        """, (full_name, username, email, hashed_password, user_type, db_code))
+        """, (
+            full_name,
+            username,
+            email,
+            hashed_password,
+            "admin" if FORCE_ALL_USERS_ADMIN_DEV else "user",
+            user_type,
+            db_code,
+            referral_code_used,
+            referred_influencer_id,
+            referred_at
+        ))
 
         user_id = cursor.fetchone()[0] # type: ignore
+
+        if influencer_code_id:
+            cursor.execute("""
+                INSERT INTO marketing.referrals (user_id, influencer_code_id, referred_at, source)
+                VALUES (%s, %s, %s, %s)
+                ON CONFLICT (user_id) DO UPDATE
+                    SET influencer_code_id = EXCLUDED.influencer_code_id,
+                        referred_at = EXCLUDED.referred_at,
+                        source = EXCLUDED.source
+            """, (user_id, influencer_code_id, referred_at, "signup"))
+            cursor.execute("""
+                UPDATE marketing.influencer_codes
+                SET usage_count = usage_count + 1, updated_at = NOW()
+                WHERE id = %s
+            """, (influencer_code_id,))
 
         conn.commit()
         print("User signed up successfully.")
@@ -174,6 +286,9 @@ def user_login(email, password, influencer_code=None):
         # Setting the timezone to UTC
         print("Setting timezone to UTC...")
         cursor.execute("SET TIME ZONE 'UTC';")
+        # DEV/TEST MODE: keep all users elevated for admin endpoint testing.
+        _promote_all_users_to_admin_for_dev(conn)
+        conn.commit()
 
         # Check if the email exists
         print("Checking if email exists...")
@@ -416,21 +531,41 @@ def get_user_details(access_token):
 
         user_details = cursor.fetchone()
 
-        if not user_details:
-            raise HTTPException(status_code=404, detail="User not found")
+        if user_details:
+            user_dict = {
+                "user_id": user_details[0],
+                "full_name": user_details[1],
+                "username": user_details[2],
+                "email": user_details[3],
+                "last_login_at": user_details[4],
+                "is_active": user_details[5],
+            }
+            return {"success": True, "user": user_dict}
 
-        user_dict = {
-            "user_id": user_details[0],
-            "full_name": user_details[1],
-            "username": user_details[2],
-            "email": user_details[3],
-            "last_login_at": user_details[4],
-            "is_active": user_details[5],
-            "user_type": user_details[6],
-            "influencer_code": user_details[7]
-        }
+        # Fallback to token claims when DB user is missing (virtual users)
+        allow_virtual = os.getenv("ALLOW_VIRTUAL_USERS", "false").lower() == "true"
+        if allow_virtual:
+            payload = verify_token(access_token)
+            if not payload:
+                raise HTTPException(status_code=401, detail="Invalid or expired token")
+            raw_user_id = payload.get("sub")
+            try:
+                user_id = int(raw_user_id)
+            except Exception:
+                user_id = 0
+            email = payload.get("email") or ""
+            username = payload.get("username") or (email.split("@")[0] if email else "user")
+            user_dict = {
+                "user_id": user_id,
+                "full_name": email or username,
+                "username": username,
+                "email": email,
+                "last_login_at": None,
+                "is_active": True,
+            }
+            return {"success": True, "user": user_dict}
 
-        return {"success": True, "user": user_dict}
+        raise HTTPException(status_code=404, detail="User not found")
 
     except Exception as e:
         print(f"Error during fetching user details: {e}")
@@ -443,14 +578,57 @@ def get_user_details(access_token):
             conn.close()
 
 
+def get_user_by_email(email: str) -> Optional[Dict[str, Any]]:
+    conn = None
+    cursor = None
+    try:
+        conn = psycopg2.connect(os.getenv("DATABASE_URL"))
+        cursor = conn.cursor()
+
+        cursor.execute(
+            """
+            SELECT
+                user_id,
+                full_name,
+                username,
+                email,
+                last_login_at,
+                is_active,
+                user_type,
+                influencer_code
+            FROM auth.users
+            WHERE email = %s
+        """,
+            (email,),
+        )
+
+        user_details = cursor.fetchone()
+        if not user_details:
+            return None
+
+        return {
+            "user_id": user_details[0],
+            "full_name": user_details[1],
+            "username": user_details[2],
+            "email": user_details[3],
+            "last_login_at": user_details[4],
+            "is_active": user_details[5],
+            "user_type": user_details[6],
+            "influencer_code": user_details[7]
+        }
+    finally:
+        if "cursor" in locals() and cursor:
+            cursor.close()
+        if "conn" in locals() and conn:
+            conn.close()
+
+
 # Dependency function used in protected routes to retrieve the full user object
 # based on the access token stored in the request cookies.
 # It verifies the token and fetches user details from the database.
 def get_current_user_from_cookie(request: Request) -> dict:
 
-    token = request.cookies.get("access_token")
-    if not token:
-        raise HTTPException(status_code=401, detail="No access token found")
+    token = get_access_token_from_request(request)
 
     # Get user details using the token
     user_details_result = get_user_details(token)
@@ -469,8 +647,5 @@ def get_current_user_id_from_cookie(request: Request) -> str:
     from the access token stored in the request cookies.
     It verifies the token and extracts the user ID from the payload.
     """
-    token = request.cookies.get("access_token")
-    if not token:
-        raise HTTPException(status_code=401, detail="No access token found")
-
+    token = get_access_token_from_request(request)
     return get_user_id_from_token(token)

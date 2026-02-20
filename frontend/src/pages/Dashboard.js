@@ -5,14 +5,22 @@ import { FaChartLine, FaStar, FaGlobe, FaChevronDown, FaLock } from 'react-icons
 import { useAuth } from '../context/AuthContext';
 import PreferenceTable from '../components/PreferenceTable';
 import SentimentAnalysisNoCoin from '../components/SentimentAnalysisNoCoin';
+import GeneralSentimentOverview from '../components/GeneralSentimentOverview';
 import DashboardTradeComparison from '../components/DashboardTradeComparison';
 import DashboardTradeChartSingle from '../components/DashboardTradeChartSingle';
 import MarketSummary from '../components/MarketSummary';
 import NewsSection from '../components/NewsSection';
 import SocialSection from '../components/SocialSection';
 import WhalesTransaction from '../components/WhalesTransaction';
+import MarketShakePlaceholder from '../components/MarketShakePlaceholder';
+import CurrencyConverterCard from '../components/CurrencyConverterCard';
+import RiskDisclaimer from '../components/RiskDisclaimer';
+import SocialSentimentOverview from '../components/SocialSentimentOverview';
 import chartBg from './chartpattern1.png';
 import { apiService } from '../services/api';
+import CurrencyConverter from '../components/CurrencyConverter';
+import marketShakeService from '../services/marketShakeService';
+import { getApiBaseUrl, joinUrl } from '../services/apiBaseUrl';
 
 const Dashboard = () => {
   const navigate = useNavigate();
@@ -29,6 +37,9 @@ const Dashboard = () => {
   const [tickerData, setTickerData] = useState([]);
   const [loadingTickerData, setLoadingTickerData] = useState(false);
   const [currentScenario, setCurrentScenario] = useState(null);
+  const [marketShakeSummary, setMarketShakeSummary] = useState(null);
+  const [marketShakeIsMock, setMarketShakeIsMock] = useState(false);
+  const apiBaseUrl = getApiBaseUrl();
 
   useEffect(() => {
     if (loading) return;
@@ -243,6 +254,25 @@ const Dashboard = () => {
     setUserPreferredCoins(coinSymbols);
   }, [user]);
 
+  const refreshMarketShakeSummary = useCallback(async () => {
+    try {
+      const result = await marketShakeService.getSummary();
+      const assets = Array.isArray(result?.assets) ? result.assets : [];
+      setMarketShakeSummary({
+        events_count: assets.length,
+        assets_count: assets.length,
+      });
+      setMarketShakeIsMock(String(sessionStorage.getItem('usingMockData')) === 'true');
+    } catch (err) {
+      console.warn('Market shake summary unavailable:', err?.message || err);
+      setMarketShakeSummary(null);
+    }
+  }, []);
+
+  useEffect(() => {
+    refreshMarketShakeSummary();
+  }, [refreshMarketShakeSummary]);
+
   // Fetch sentiment label for selected coin
   useEffect(() => {
     if (!selectedCoin?.symbol) {
@@ -274,7 +304,7 @@ const Dashboard = () => {
     currency: "USD"
   };
 
-  const res = await fetch("http://localhost:8000/api/billing/record-purchase", {
+  const res = await fetch(joinUrl(apiBaseUrl, "/api/billing/record-purchase"), {
     method: "POST",
     credentials: "include", // IMPORTANT: sends login cookie
     headers: { "Content-Type": "application/json" },
@@ -423,12 +453,40 @@ const Dashboard = () => {
                     </div>
                   </div>
 
+                  {/* Row 2.5: Market Shake + Currency Converter */}
+                  <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+                    <MarketShakePlaceholder
+                      data={marketShakeSummary}
+                      isMock={marketShakeIsMock}
+                      onRefresh={refreshMarketShakeSummary}
+                    />
+                    <CurrencyConverterCard />
+                  </div>
+
+                  {/* Disclaimer near Market Shake/Converter */}
+                  <div className="w-full">
+                    <RiskDisclaimer />
+                  </div>
+
                   {/* Row 3: Trade Comparison */}
                   <div className="w-full">
                     <DashboardTradeComparison
                       assetGroups={groupedAssetsForPriceComparison}
                       preferenceAssets={preferenceAssets}
                     />
+                  </div>
+
+                  {/* Row 3.5: General News Sentiment Overview (Task 1) */}
+                  <div className="w-full">
+                    <GeneralSentimentOverview 
+                      market={selectedAsset?.category || 'crypto'} 
+                      windowHours={24} 
+                    />
+                  </div>
+
+                  {/* Row 3.6: General Social Sentiment Overview (Task 2) */}
+                  <div className="w-full">
+                    <SocialSentimentOverview windowHours={24} />
                   </div>
 
                   {/* Row 4: Sentiment Analysis */}
@@ -506,6 +564,7 @@ const Dashboard = () => {
                         <MarketSummary selectedAsset={selectedAsset} />
                       </div>
                     </div>
+                    <CurrencyConverter />
                   </div>
                 </div>
               </div>

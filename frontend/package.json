@@ -44,6 +44,7 @@
     "@vitejs/plugin-react": "^5.0.4",
     "@vitest/ui": "^2.1.8",
     "autoprefixer": "^10.4.20",
+    "baseline-browser-mapping": "^2.9.19",
     "cypress": "^13.6.0",
     "daisyui": "^5.5.14",
     "eslint": "^9.36.0",

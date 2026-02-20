@@ -12,13 +12,18 @@ const Login = () => {
   });
   const [showPassword, setShowPassword] = useState(false);
   const [loading, setLoading] = useState(false);
+  const [otpLoading, setOtpLoading] = useState(false);
   const [error, setError] = useState('');
   const [success, setSuccess] = useState('');
+  const [otpCode, setOtpCode] = useState('');
+  const [devOtp, setDevOtp] = useState('');
+  const [loginMode, setLoginMode] = useState('password');
   const [fieldErrors, setFieldErrors] = useState({});
   const [touched, setTouched] = useState({});
 
-  const { login } = useAuth();
+  const { login, sendOtp, verifyOtpLogin } = useAuth();
   const navigate = useNavigate();
+  const isDev = typeof import.meta !== 'undefined' && import.meta.env && import.meta.env.DEV;
 
   const emailRegex = /^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$/;
 
@@ -85,6 +90,70 @@ const Login = () => {
       setError(stripStatusCodePrefix(err.message || 'An error occurred during login. Please try again.'));
     } finally {
       setLoading(false);
+    }
+  };
+
+  const handleSendCode = async () => {
+    setError('');
+    setSuccess('');
+    setDevOtp('');
+    if (!formData.email.trim() || !emailRegex.test(formData.email)) {
+      setError('Please enter a valid email address.');
+      return;
+    }
+    setOtpLoading(true);
+    try {
+      const result = await sendOtp(formData.email);
+      if (result.success) {
+        setSuccess(result.message || 'OTP sent.');
+        if (isDev && result.dev_otp) {
+          setDevOtp(result.dev_otp);
+        }
+      } else {
+        setError(stripStatusCodePrefix(result.message));
+      }
+    } catch (err) {
+      const msg = stripStatusCodePrefix(err.message || 'Failed to send OTP.');
+      if (msg.includes('Email delivery unavailable')) {
+        setError('Email delivery unavailable (SMTP blocked). Try Password Login or enable OTP_DEV_MODE.');
+      } else {
+        setError(msg);
+      }
+    } finally {
+      setOtpLoading(false);
+    }
+  };
+
+  const handleVerifyOtp = async () => {
+    setError('');
+    setSuccess('');
+    if (!formData.email.trim() || !emailRegex.test(formData.email)) {
+      setError('Please enter a valid email address.');
+      return;
+    }
+    if (!otpCode.trim()) {
+      setError('Please enter the OTP code.');
+      return;
+    }
+    setOtpLoading(true);
+    try {
+      const result = await verifyOtpLogin(formData.email, otpCode.trim());
+      if (result.success) {
+        setSuccess(result.message || 'OTP login successful.');
+        setTimeout(() => {
+          if (result.hasPreferences === false) {
+            navigate('/preferences');
+          } else {
+            navigate('/dashboard');
+          }
+        }, 800);
+      } else {
+        setError(stripStatusCodePrefix(result.message));
+      }
+    } catch (err) {
+      setError(stripStatusCodePrefix(err.message || 'OTP login failed.'));
+    } finally {
+      setOtpLoading(false);
     }
   };
 
@@ -203,34 +272,30 @@ const Login = () => {
             )}
           </div>
 
-          {/* Password Input */}
-          <div className="space-y-2">
-            <div className="relative flex items-center">
-              <Lock className="absolute left-4 h-5 w-5 text-muted-foreground z-10" />
-              <input
-                type={showPassword ? 'text' : 'password'}
-                name="password"
-                placeholder="Password"
-                value={formData.password}
-                onChange={handleChange}
-                onBlur={handleBlur}
-                required
-                className="w-full pl-12 pr-12 py-4 bg-background/50 border border-border rounded-xl text-foreground placeholder:text-muted-foreground backdrop-blur-sm transition-all focus:outline-none focus:border-primary focus:bg-background/80 focus:ring-4 focus:ring-primary/10"
-              />
-              <button
-                type="button"
-                className="absolute right-4 text-muted-foreground hover:text-primary transition-colors"
-                onClick={() => setShowPassword(!showPassword)}
-              >
-                {showPassword ? <EyeOff className="h-5 w-5" /> : <Eye className="h-5 w-5" />}
-              </button>
-            </div>
-            {touched.password && fieldErrors.password && (
-              <p className="text-destructive text-sm flex items-center gap-1">
-                <AlertCircle className="h-3 w-3" />
-                {fieldErrors.password}
-              </p>
-            )}
+          {/* Login Mode Toggle */}
+          <div className="grid grid-cols-2 gap-2">
+            <button
+              type="button"
+              onClick={() => setLoginMode('password')}
+              className={`py-3 rounded-xl border text-sm font-semibold transition-all ${
+                loginMode === 'password'
+                  ? 'bg-primary text-primary-foreground border-primary'
+                  : 'bg-background/50 text-foreground border-border hover:border-primary/60'
+              }`}
+            >
+              Password Login
+            </button>
+            <button
+              type="button"
+              onClick={() => setLoginMode('otp')}
+              className={`py-3 rounded-xl border text-sm font-semibold transition-all ${
+                loginMode === 'otp'
+                  ? 'bg-primary text-primary-foreground border-primary'
+                  : 'bg-background/50 text-foreground border-border hover:border-primary/60'
+              }`}
+            >
+              Email Code Login
+            </button>
           </div>
           
           {/* Influencer code*/}
@@ -248,16 +313,90 @@ const Login = () => {
             />
           </div>
           
+
+          {loginMode === 'password' && (
+            <div className="space-y-2">
+              <div className="relative flex items-center">
+                <Lock className="absolute left-4 h-5 w-5 text-muted-foreground z-10" />
+                <input
+                  type={showPassword ? 'text' : 'password'}
+                  name="password"
+                  placeholder="Password"
+                  value={formData.password}
+                  onChange={handleChange}
+                  onBlur={handleBlur}
+                  required
+                  className="w-full pl-12 pr-12 py-4 bg-background/50 border border-border rounded-xl text-foreground placeholder:text-muted-foreground backdrop-blur-sm transition-all focus:outline-none focus:border-primary focus:bg-background/80 focus:ring-4 focus:ring-primary/10"
+                />
+                <button
+                  type="button"
+                  className="absolute right-4 text-muted-foreground hover:text-primary transition-colors"
+                  onClick={() => setShowPassword(!showPassword)}
+                >
+                  {showPassword ? <EyeOff className="h-5 w-5" /> : <Eye className="h-5 w-5" />}
+                </button>
+              </div>
+              {touched.password && fieldErrors.password && (
+                <p className="text-destructive text-sm flex items-center gap-1">
+                  <AlertCircle className="h-3 w-3" />
+                  {fieldErrors.password}
+                </p>
+              )}
+            </div>
+          )}
+
+          {loginMode === 'otp' && (
+            <div className="pt-2 border-t border-border/60 space-y-3">
+              <p className="text-xs text-muted-foreground">Sign in with a one-time code</p>
+              <div className="flex gap-2">
+                <motion.button
+                  type="button"
+                  onClick={handleSendCode}
+                  className="flex-1 py-3 bg-background/50 border border-border rounded-xl text-foreground font-medium hover:border-primary/60 transition-all disabled:opacity-60"
+                  disabled={otpLoading || !formData.email.trim()}
+                  whileHover={{ scale: 1.01 }}
+                  whileTap={{ scale: 0.99 }}
+                >
+                  {otpLoading ? 'Sending...' : 'Send Code'}
+                </motion.button>
+                <input
+                  name="otp"
+                  placeholder="OTP code"
+                  value={otpCode}
+                  onChange={(e) => setOtpCode(e.target.value)}
+                  className="w-40 px-3 py-3 bg-background/50 border border-border rounded-xl text-foreground placeholder:text-muted-foreground backdrop-blur-sm transition-all focus:outline-none focus:border-primary focus:bg-background/80 focus:ring-4 focus:ring-primary/10"
+                />
+              </div>
+              {isDev && devOtp && (
+                <div className="text-xs text-muted-foreground">
+                  Dev OTP: <span className="font-mono text-foreground">{devOtp}</span>
+                </div>
+              )}
+              <motion.button
+                type="button"
+                onClick={handleVerifyOtp}
+                className="w-full py-3 bg-gradient-to-r from-primary/80 to-purple-600/80 text-primary-foreground font-semibold rounded-xl transition-all hover:shadow-lg hover:shadow-primary/30 disabled:opacity-60"
+                disabled={otpLoading || !formData.email.trim() || !otpCode.trim()}
+                whileHover={{ scale: 1.01 }}
+                whileTap={{ scale: 0.99 }}
+              >
+                {otpLoading ? 'Verifying...' : 'Verify & Login'}
+              </motion.button>
+            </div>
+          )}
+
           {/* Submit Button */}
-          <motion.button
-            type="submit"
-            className="w-full py-4 mt-4 bg-gradient-to-r from-primary to-purple-600 text-primary-foreground font-semibold rounded-xl transition-all hover:shadow-lg hover:shadow-primary/30 disabled:opacity-60 disabled:cursor-not-allowed disabled:hover:shadow-none"
-            disabled={loading || !areAllFieldsFilled()}
-            whileHover={{ scale: 1.02 }}
-            whileTap={{ scale: 0.98 }}
-          >
-            {loading ? 'Signing In...' : 'Sign In'}
-          </motion.button>
+          {loginMode === 'password' && (
+            <motion.button
+              type="submit"
+              className="w-full py-4 mt-4 bg-gradient-to-r from-primary to-purple-600 text-primary-foreground font-semibold rounded-xl transition-all hover:shadow-lg hover:shadow-primary/30 disabled:opacity-60 disabled:cursor-not-allowed disabled:hover:shadow-none"
+              disabled={loading || !areAllFieldsFilled()}
+              whileHover={{ scale: 1.02 }}
+              whileTap={{ scale: 0.98 }}
+            >
+              {loading ? 'Signing In...' : 'Sign In'}
+            </motion.button>
+          )}
         </form>
 
         {/* Footer */}

@@ -1,4 +1,6 @@
-const API_BASE_URL = 'http://localhost:8000';
+import { getApiBaseUrl, joinUrl } from './apiBaseUrl';
+
+const API_BASE_URL = getApiBaseUrl();
 
 class ApiService {
   constructor() {
@@ -6,9 +8,18 @@ class ApiService {
   }
 
   async makeRequest(endpoint, options = {}, type = '/v1') {
-    const url = `${this.baseURL}${type}${endpoint}`;
+    const normalizedBase = (this.baseURL || '').replace(/\/+$/, '');
+    const normalizedType = type
+      ? (type.startsWith('/') ? type : `/${type}`)
+      : '';
+    const effectiveType =
+      normalizedType && normalizedBase.endsWith(normalizedType)
+        ? ''
+        : normalizedType;
 
-    console.log(`[API Service] Requesting from ${this.baseURL}${type}${endpoint}`);
+    const url = joinUrl(this.baseURL, `${effectiveType}${endpoint}`);
+
+    console.log(`[API Service] Requesting from ${url}`);
     
     const defaultOptions = {
       headers: {
@@ -92,6 +103,41 @@ class ApiService {
     };
   }
 
+  async sendOtp(email) {
+    return this.makeRequest('/otp/send', {
+      method: 'POST',
+      body: JSON.stringify({ email }),
+    });
+  }
+
+  async verifyOtp(email, code) {
+    return this.makeRequest('/otp/verify', {
+      method: 'POST',
+      body: JSON.stringify({ email, code }),
+    });
+  }
+
+  async exchangeOtp(idpToken) {
+    return this.makeRequest('/otp/exchange', {
+      method: 'POST',
+      body: JSON.stringify({ idp_token: idpToken }),
+    });
+  }
+
+  async sendSignupOtp(email) {
+    return this.makeRequest('/otp/send-signup', {
+      method: 'POST',
+      body: JSON.stringify({ email }),
+    });
+  }
+
+  async verifySignupOtp(email, code) {
+    return this.makeRequest('/otp/verify-signup', {
+      method: 'POST',
+      body: JSON.stringify({ email, code }),
+    });
+  }
+
   async logout(token) {
     return this.makeRequest('/logout', {
       method: 'POST',
@@ -130,10 +176,25 @@ class ApiService {
   }
 
   // Get user's selected preference assets (crypto, stocks, forex, futures)
-  async getUserPreferenceAssets(username) {
-    return this.makeRequest(`/users/${username}/preference-assets`, {
-      method: 'GET',
-    });
+  async getUserPreferenceAssets(username, token = null) {
+    const storedToken =
+      token ||
+      localStorage.getItem('cryptoai_access_token') ||
+      localStorage.getItem('access_token');
+
+    const headers = {};
+    if (storedToken) {
+      headers['Authorization'] = `Bearer ${storedToken}`;
+    }
+
+    return this.makeRequest(
+      `/users/${username}/preference-assets`,
+      {
+        method: 'GET',
+        headers,
+      },
+      '/v1'
+    );
   }
 
   // Get market summary with technical indicators
@@ -355,6 +416,38 @@ class ApiService {
     return this.makeRequest(endpoint, {
       method: 'GET',
     }, '/api');
+  }
+  async chatLanding(messages) {
+    // 1. Normalize messages
+    // Ideally ensure [{role: 'user', content: '...'}, ...]
+    const normalizedMessages = Array.isArray(messages)
+      ? messages
+          .filter((m) => m && typeof m.content === 'string')
+          .map((m) => ({
+            role: m.role || 'user',
+            content: m.content,
+          }))
+      : [{ role: 'user', content: String(messages || '') }];
+
+    // 2. Prepare payload
+    // If your backend expects simple { messages: [...] }, adjust accordingly.
+    // Based on typical OpenAI-like structure or your custom backend:
+    const body = {
+      model: 'gpt-3.5-turbo', // or whatever model your backend defaults to
+      messages: normalizedMessages,
+      max_tokens: 250,
+      temperature: 0.7,
+    };
+
+    // 3. Send request to backend landing chat flow endpoint
+    return this.makeRequest(
+      '/ai/landing-chat',
+      {
+        method: 'POST',
+        body: JSON.stringify(body),
+      },
+      '/api'
+    );
   }
 
 }

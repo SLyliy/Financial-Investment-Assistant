@@ -35,9 +35,43 @@ def update_user_preference(access_token, selected_preference):
 
         data = json.loads(selected_preference)
 
-        risk_score = float(data["scores"]["avgScore"])
-        if not risk_score:
-            raise ValueError("Risk score is missing or invalid in the selected preferences.")
+        risk_score = None
+        try:
+            scores = data.get("scores") or {}
+            avg_score = scores.get("avgScore")
+            if avg_score is not None and str(avg_score).strip() != "":
+                risk_score = float(avg_score)
+        except Exception:
+            risk_score = None
+
+        if risk_score is None:
+            # Compatibility: newer frontend payloads may not send `scores.avgScore`.
+            # Derive a coarse score from primary profile / answers[9].
+            profile_hint = (
+                data.get("primaryRiskProfile")
+                or (data.get("answers") or {}).get("9")
+                or ""
+            )
+            profile_hint = str(profile_hint).lower()
+            if "low" in profile_hint or "defensive" in profile_hint:
+                risk_score = 1.5
+            elif "conservative" in profile_hint:
+                risk_score = 2.1
+            elif "moderate" in profile_hint:
+                risk_score = 2.7
+            elif "balanced" in profile_hint:
+                risk_score = 3.1
+            elif "high" in profile_hint or "growth" in profile_hint:
+                risk_score = 4.0
+            else:
+                risk_score = 3.0
+
+        # Clamp to known ranges to avoid lookup failures.
+        try:
+            risk_score = float(risk_score)
+        except Exception as e:
+            raise ValueError("Risk score is missing or invalid in the selected preferences.") from e
+        risk_score = max(1.0, min(5.0, risk_score))
         
 
         # Get the risk profile ID based on the risk score
@@ -47,7 +81,15 @@ def update_user_preference(access_token, selected_preference):
                        WHERE %s between score_low AND score_high
                        """, (risk_score,))
         
-        profile_id = cursor.fetchone()[0] # type: ignore
+        row = cursor.fetchone()
+        if not row:
+            cursor.execute(
+                "SELECT profile_id FROM reference.risk_profiles WHERE name = 'Balanced' LIMIT 1"
+            )
+            row = cursor.fetchone()
+        if not row:
+            raise ValueError("No risk profiles configured in reference.risk_profiles.")
+        profile_id = row[0]  # type: ignore
         assessed_at = data.get("completedAt", None)
 
         # Insert an entry to the user_questionnaire_results table
