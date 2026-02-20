@@ -28,20 +28,21 @@ import AdminPanel from './pages/AdminPanel.jsx';
 function AppShell() {
   const location = useLocation();
   const path = location?.pathname || '/';
+  const isLandingChatPage = path === '/' || path === '/landing-chat';
   
   // Logic to hide AI Chatbot button on certain pages
   //const hideAI = path.startsWith('/research') || path.startsWith('/ai-chat');
-  const hideAI = path === '/' || path.startsWith('/ai-chat');
+  const hideAI = isLandingChatPage || path.startsWith('/ai-chat');
 
   // Logic to hide Footer on full-screen chat pages
   //const hideFooter = path === '/landing-chat' || path === '/ai-chat';
-  const hideFooter = path === '/' || path === '/ai-chat';
+  const hideFooter = isLandingChatPage || path === '/ai-chat';
 
 
   return (
     <div className="min-h-screen bg-background font-sans antialiased flex flex-col">
       <Navbar />
-      <main className={`flex-1 px-4 ${path === '/landing-chat' ? 'p-0' : 'pt-32 pb-8'}`}>
+      <main className={`flex-1 px-4 ${isLandingChatPage ? 'p-0' : 'pt-32 pb-8'}`}>
         <Routes>
           <Route path="/" element={<LandingChat_new />} />
           <Route path="/landing-chat" element={<LandingChat_new />} />
