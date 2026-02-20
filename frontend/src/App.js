@@ -21,6 +21,7 @@ import CalendarPage from './pages/CalendarPage';
 import Userguide from './pages/Userguide';
 import ProfileSection from './pages/ProfileSection';
 import MarketShake from './pages/MarketShake';
+import LegalAccessGate from "./components/LegalAccessGate";
 
 
 function AppShell() {
@@ -30,6 +31,7 @@ function AppShell() {
 
   return (
     <div className="min-h-screen bg-background font-sans antialiased">
+      <LegalAccessGate />
       <Navbar />
       <main className="flex-1 py-[64px] px-4">
         <Routes>

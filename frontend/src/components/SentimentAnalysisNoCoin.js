@@ -379,7 +379,6 @@ export default function SentimentAnalysisNoCoin({ assetGroups = [] }) {
           x ≤ -0.15: <span className="text-red-500 font-medium">Bearish</span>
         </p>
       </div>
-      <p className="mt-2 text-xs text-muted-foreground">Not financial advice.</p>
     </div>
   );
 }

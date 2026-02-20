@@ -37,6 +37,11 @@ class UserRegisterRequest(BaseModel):
     password: str
     influencer_code: Optional[str] = None
 
+class DisclaimerAcceptRequest(BaseModel):
+    session_id: str
+    disclaimer_version: str
+    country: Optional[str] = "GLOBAL"
+    disclaimer_text: str  # frontend sends exact text so backend can hash
 
 class UserLoginRequest(BaseModel):
     """

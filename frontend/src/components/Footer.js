@@ -308,7 +308,7 @@ const Footer = () => {
                 © {currentYear} Safe Guard. Made with <FaHeart className="text-red-500" /> for the crypto community.
               </p>
               <p className="mt-2 text-xs text-muted-foreground">
-                Safeguard does not provide investment advice. All insights are for informational purposes only.
+                Risk insights only — not financial advice. You are responsible for all decisions.
               </p>
             </div>
             <div className="flex flex-wrap justify-center md:justify-end gap-4 text-sm text-muted-foreground">

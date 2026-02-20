@@ -363,9 +363,6 @@ const Dashboard = () => {
                           formatPrice={formatPrice}
                           formatVolume={formatVolume}
                         />
-                        <div className="px-4 py-2 border-t border-border">
-                          <p className="text-xs text-muted-foreground">Not financial advice.</p>
-                        </div>
                       </div>
                     ) : loadingTickerData ? (
                       <div className="bg-card border border-border rounded-xl p-6 h-[400px] flex items-center justify-center">
@@ -398,7 +395,6 @@ const Dashboard = () => {
                         />
                       </div>
                       <div className="px-4 py-2 border-t border-border">
-                        <p className="text-xs text-muted-foreground">Not financial advice.</p>
                       </div>
                     </div>
 
@@ -443,6 +439,12 @@ const Dashboard = () => {
                   {/* Row 5: Chart Patterns (Locked / Coming Soon) */}
                   <div className="w-full">
                     <div className="bg-card border border-border rounded-2xl overflow-hidden shadow-sm">
+                       {/* Header */}
+                      <div className="px-6 py-4 border-b border-border bg-muted/30">
+                        <h2 className="text-lg font-semibold text-foreground">
+                          Chart Pattern
+                        </h2>
+                      </div>
                       <div className="relative h-[360px] md:h-[420px]">
                         {/* Prominent blurred chart photo background */}
                         <div
@@ -451,7 +453,7 @@ const Dashboard = () => {
                             backgroundImage: `url(${chartBg})`,
                             backgroundSize: "cover",
                             backgroundPosition: "center",
-                            transform: "scale(1.08)", // prevents blur edges showing
+                            transform: "scale(1.08)",
                             filter: "blur(10px)",
                             opacity: 0.85,
                           }}
@@ -502,9 +504,6 @@ const Dashboard = () => {
                       </div>
                       <div className="flex-1 overflow-y-auto p-4">
                         <MarketSummary selectedAsset={selectedAsset} />
-                      </div>
-                      <div className="px-4 py-2 border-t border-border">
-                        <p className="text-xs text-muted-foreground">Not financial advice.</p>
                       </div>
                     </div>
                   </div>

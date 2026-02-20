@@ -356,7 +356,6 @@ export default function DashboardTradeComparison({ assetGroups = [], preferenceA
                 </>
             )
             }
-            <p className="mt-2 text-xs text-muted-foreground">Not financial advice.</p>
         </div >
     );
 }

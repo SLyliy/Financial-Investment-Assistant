@@ -20,6 +20,18 @@ CREATE TABLE IF NOT EXISTS auth.influencer_codes (
     updated_at TIMESTAMPTZ DEFAULT now()
 );
 
+CREATE TABLE IF NOT EXISTS disclaimer_acceptances (
+  id SERIAL PRIMARY KEY,
+  session_id TEXT NOT NULL,
+  disclaimer_version TEXT NOT NULL,
+  disclaimer_hash TEXT NOT NULL,
+  country TEXT,
+  accepted BOOLEAN DEFAULT TRUE,
+  accepted_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+  ip_address TEXT,
+  user_id INTEGER NULL
+);
+
 -- Stores user authentication details. It also tracks the last
 -- login time and timestamps for creation and updates.
 CREATE TABLE IF NOT EXISTS auth.users (
