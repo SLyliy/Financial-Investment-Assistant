@@ -18,6 +18,10 @@ from dotenv import load_dotenv  # type: ignore
 import os
 from typing import Optional, Dict, Any
 import json
+import hashlib
+import psycopg2
+from datetime import datetime
+
 from jose import jwt
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 try:
@@ -31,6 +35,44 @@ from datetime import datetime, timedelta
 
 # Initialize the API router
 router = APIRouter()
+
+def _get_db_conn():
+    db_url = os.getenv("DATABASE_URL")
+    if not db_url:
+        raise RuntimeError("DATABASE_URL not set")
+    return psycopg2.connect(db_url)
+
+@router.post("/disclaimer/accept", tags=["Legal"])
+async def accept_disclaimer(payload: models.DisclaimerAcceptRequest, request: Request):
+    """
+    Append-only logging of disclaimer acceptance.
+    Logged before account creation; user_id may be null.
+    """
+    try:
+        disclaimer_hash = hashlib.sha256(payload.disclaimer_text.encode("utf-8")).hexdigest()
+
+        # best effort IP extraction
+        ip = request.headers.get("x-forwarded-for") or request.client.host
+
+        conn = _get_db_conn()
+        cur = conn.cursor()
+        cur.execute(
+            """
+            INSERT INTO disclaimer_acceptances
+              (session_id, disclaimer_version, disclaimer_hash, country, accepted, accepted_at, ip_address, user_id)
+            VALUES
+              (%s, %s, %s, %s, TRUE, NOW(), %s, NULL)
+            """,
+            (payload.session_id, payload.disclaimer_version, disclaimer_hash, payload.country, ip)
+        )
+        conn.commit()
+        cur.close()
+        conn.close()
+
+        return {"success": True}
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
 security = HTTPBearer()
 if stripe:
     stripe.api_key = os.getenv('STRIPE_SECRET_KEY')

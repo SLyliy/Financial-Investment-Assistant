@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useCallback } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { motion } from 'framer-motion';
 import { FaChartLine, FaStar, FaGlobe, FaChevronDown, FaLock } from 'react-icons/fa';
 import { useAuth } from '../context/AuthContext';
@@ -22,6 +23,8 @@ import marketShakeService from '../services/marketShakeService';
 import { getApiBaseUrl, joinUrl } from '../services/apiBaseUrl';
 
 const Dashboard = () => {
+  const navigate = useNavigate();
+  const [showLegalDisclaimer, setShowLegalDisclaimer] = useState(false);
   const { user, loading } = useAuth();
   const [activeTab, setActiveTab] = useState('user');
   const [userPreferredCoins, setUserPreferredCoins] = useState([]);
@@ -37,6 +40,31 @@ const Dashboard = () => {
   const [marketShakeSummary, setMarketShakeSummary] = useState(null);
   const [marketShakeIsMock, setMarketShakeIsMock] = useState(false);
   const apiBaseUrl = getApiBaseUrl();
+
+  useEffect(() => {
+    if (loading) return;
+
+    try {
+      const accepted = localStorage.getItem('disclaimerAccepted') === 'true';
+      if (!accepted) setShowLegalDisclaimer(true);
+    } catch (e) {
+      // If localStorage fails for any reason, still show disclaimer
+      setShowLegalDisclaimer(true);
+    }
+  }, [loading]);
+
+  const handleAgreeDisclaimer = () => {
+    try {
+      localStorage.setItem('disclaimerAccepted', 'true');
+    } catch (e) {}
+    setShowLegalDisclaimer(false);
+  };
+
+  const handleExitDisclaimer = () => {
+    // Exit means leave dashboard
+    navigate('/', { replace: true });
+  };
+
 
   const normalizeCoin = (c) => {
     if (!c) return null;
@@ -296,9 +324,46 @@ const Dashboard = () => {
 
   return (
     <div className="py-12">
-    <button onClick={testCommissionPurchase}>
-      Test Purchase (Commission)
-    </button>
+      {showLegalDisclaimer && (
+        <div className="fixed inset-0 z-[9999] flex items-center justify-center bg-black/60 px-4">
+          <div className="w-full max-w-lg rounded-2xl border border-border bg-card p-6 shadow-xl">
+            <h2 className="text-xl font-bold text-foreground mb-3">Legal Disclaimer</h2>
+
+            <div className="text-sm text-muted-foreground space-y-3 leading-relaxed">
+              <p>
+                All content provided by Safeguard is for informational and educational purposes only.
+                Nothing on this platform constitutes financial advice or investment recommendations.
+              </p>
+              <p>
+                All investment decisions are your own responsibility. Safeguard is not liable for any losses.
+              </p>
+              <p>
+                By continuing, you agree to these terms.
+              </p>
+            </div>
+
+            <div className="mt-6 flex gap-3 justify-end">
+              <button
+                onClick={handleExitDisclaimer}
+                className="px-4 py-2 rounded-lg bg-secondary text-secondary-foreground hover:bg-secondary/80 transition-colors"
+              >
+                Exit
+              </button>
+
+              <button
+                onClick={handleAgreeDisclaimer}
+                className="px-4 py-2 rounded-lg bg-primary text-primary-foreground hover:bg-primary/90 transition-colors"
+              >
+                I Agree
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      <button onClick={testCommissionPurchase}>
+        Test Purchase (Commission)
+      </button>
 
       <div className="mx-auto w-full">
         {activeTab === 'user' ? (
@@ -358,6 +423,8 @@ const Dashboard = () => {
                           isStock={selectedAsset?.category === 'stock'}
                           isForex={selectedAsset?.category === 'forex'}
                         />
+                      </div>
+                      <div className="px-4 py-2 border-t border-border">
                       </div>
                     </div>
 
@@ -430,6 +497,12 @@ const Dashboard = () => {
                   {/* Row 5: Chart Patterns (Locked / Coming Soon) */}
                   <div className="w-full">
                     <div className="bg-card border border-border rounded-2xl overflow-hidden shadow-sm">
+                       {/* Header */}
+                      <div className="px-6 py-4 border-b border-border bg-muted/30">
+                        <h2 className="text-lg font-semibold text-foreground">
+                          Chart Pattern
+                        </h2>
+                      </div>
                       <div className="relative h-[360px] md:h-[420px]">
                         {/* Prominent blurred chart photo background */}
                         <div
@@ -438,7 +511,7 @@ const Dashboard = () => {
                             backgroundImage: `url(${chartBg})`,
                             backgroundSize: "cover",
                             backgroundPosition: "center",
-                            transform: "scale(1.08)", // prevents blur edges showing
+                            transform: "scale(1.08)",
                             filter: "blur(10px)",
                             opacity: 0.85,
                           }}

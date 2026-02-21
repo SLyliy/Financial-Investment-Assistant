@@ -25,6 +25,10 @@ import LandingChat_new from './pages/LandingChat_new';
 import PaymentSuccess from './pages/PaymentSuccess.jsx';
 import PaymentCancel from './pages/PaymentCancel.jsx';
 import AdminPanel from './pages/AdminPanel.jsx';
+import ProfileSection from './pages/ProfileSection';
+import LegalAccessGate from "./components/LegalAccessGate";
+
+
 function AppShell() {
   const location = useLocation();
   const path = location?.pathname || '/';
@@ -41,6 +45,7 @@ function AppShell() {
 
   return (
     <div className="min-h-screen bg-background font-sans antialiased flex flex-col">
+      <LegalAccessGate />
       <Navbar />
       <main className={`flex-1 px-4 ${isLandingChatPage ? 'p-0' : 'pt-32 pb-8'}`}>
         <Routes>
