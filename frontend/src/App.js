@@ -32,6 +32,8 @@ import LegalAccessGate from "./components/LegalAccessGate";
 function AppShell() {
   const location = useLocation();
   const path = location?.pathname || '/';
+  const hideGate =
+  path.startsWith('/admin')
   const isLandingChatPage = path === '/' || path === '/landing-chat';
   
   // Logic to hide AI Chatbot button on certain pages
@@ -45,7 +47,7 @@ function AppShell() {
 
   return (
     <div className="min-h-screen bg-background font-sans antialiased flex flex-col">
-      <LegalAccessGate />
+      {!hideGate && <LegalAccessGate />}
       <Navbar />
       <main className={`flex-1 px-4 ${isLandingChatPage ? 'p-0' : 'pt-32 pb-8'}`}>
         <Routes>
