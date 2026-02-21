@@ -46,6 +46,10 @@ tags_metadata = [
 
 app = FastAPI(title="Safeguard AI Investment Assistant API", version="1.0", openapi_tags=tags_metadata)
 
+@app.on_event("startup")
+def on_startup():
+    ensure_disclaimer_table_exists()
+    
 origins_env = os.getenv("FRONTEND_ORIGINS", "")
 origins = [origin.strip() for origin in origins_env.split(",") if origin.strip()]
 if not origins:
@@ -109,6 +113,38 @@ def get_db_conn():
     if not DATABASE_URL:
         raise RuntimeError("DATABASE_URL not set")
     return psycopg2.connect(DATABASE_URL)
+
+DISCLAIMER_ACCEPTANCES_TABLE_SQL = """
+CREATE TABLE IF NOT EXISTS disclaimer_acceptances (
+  id SERIAL PRIMARY KEY,
+  session_id TEXT NOT NULL,
+  disclaimer_version TEXT NOT NULL,
+  disclaimer_hash TEXT NOT NULL,
+  country TEXT,
+  accepted BOOLEAN DEFAULT TRUE,
+  accepted_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+  ip_address TEXT,
+  user_id INTEGER NULL
+);
+"""
+
+def ensure_disclaimer_table_exists():
+    conn = None
+    cur = None
+    try:
+        conn = get_db_conn()
+        cur = conn.cursor()
+        cur.execute(DISCLAIMER_ACCEPTANCES_TABLE_SQL)
+        conn.commit()
+        logger.info("✅ Ensured disclaimer_acceptances table exists")
+    except Exception as e:
+        logger.error(f"❌ Failed ensuring disclaimer_acceptances table: {e}")
+        # Don’t crash startup; but you can choose to raise if you want hard-fail
+    finally:
+        if cur:
+            cur.close()
+        if conn:
+            conn.close()
 
 @app.get("/")
 async def root():
