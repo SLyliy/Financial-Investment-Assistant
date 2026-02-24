@@ -468,7 +468,7 @@ const AdminPanel = () => {
     setError('');
     setSuccess('');
     try {
-      const res = await fetch(joinUrl(adminApiBaseUrl, '/v1/admin/influencers'), {
+      const res = await fetch(joinUrl(adminBaseUrl, '/v1/admin/influencers'), {
         method: 'POST',
         credentials: 'include',
         headers,
