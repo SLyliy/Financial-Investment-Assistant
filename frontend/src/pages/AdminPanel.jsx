@@ -13,6 +13,8 @@ import InfluencerCodesReport, { generateMockInfluencerAnalytics } from './Influe
 import SearchBar from '../components/SearchBar';
 import { fuzzyMatch } from '../utils/search';
 
+// TODO(admin): Mock-only test fixtures. Remove these after backend data is complete.
+// After removal, keep the same UI flows but fetch all values from database APIs only.
 const MOCK_USERS = [
   {
     user_id: 1001,
@@ -49,10 +51,42 @@ const MOCK_USERS = [
   }
 ];
 
+// TODO(admin): Mock-only influencer fixtures for local testing.
+// Remove with mock mode cleanup and rely on real auth.influencer_codes data.
 const MOCK_INFLUENCER_CODES = [
-  { influencer_id: 101, influencer_name: 'Emre', code: 'EMRE01', status: 'active', usage_count: 12, total_revenue_cents: 156000, commission_cents: 22800 },
-  { influencer_id: 102, influencer_name: 'Raiyan', code: 'RAIYAN01', status: 'active', usage_count: 8, total_revenue_cents: 91000, commission_cents: 12300 },
-  { influencer_id: 103, influencer_name: 'Hunter', code: 'HUNTER01', status: 'inactive', usage_count: 2, total_revenue_cents: 11000, commission_cents: 0 }
+  {
+    influencer_id: 101,
+    influencer_name: 'Emre',
+    code: 'EMRE01',
+    status: 'active',
+    usage_count: 12,
+    total_revenue_cents: 156000,
+    commission_cents: 22800,
+    created_at: new Date(Date.now() - 86400000 * 45).toISOString(),
+    updated_at: new Date(Date.now() - 86400000 * 2).toISOString()
+  },
+  {
+    influencer_id: 102,
+    influencer_name: 'Raiyan',
+    code: 'RAIYAN01',
+    status: 'active',
+    usage_count: 8,
+    total_revenue_cents: 91000,
+    commission_cents: 12300,
+    created_at: new Date(Date.now() - 86400000 * 18).toISOString(),
+    updated_at: new Date(Date.now() - 86400000 * 1).toISOString()
+  },
+  {
+    influencer_id: 103,
+    influencer_name: 'Hunter',
+    code: 'HUNTER01',
+    status: 'inactive',
+    usage_count: 2,
+    total_revenue_cents: 11000,
+    commission_cents: 0,
+    created_at: new Date(Date.now() - 86400000 * 75).toISOString(),
+    updated_at: new Date(Date.now() - 86400000 * 30).toISOString()
+  }
 ];
 
 const formatReadableError = (message) => {
@@ -61,6 +95,87 @@ const formatReadableError = (message) => {
     return `${message} Possible causes: backend not running, wrong API host, or CORS/network blocked.`;
   }
   return message;
+};
+
+const toDateInput = (date) => {
+  const y = date.getFullYear();
+  const m = `${date.getMonth() + 1}`.padStart(2, '0');
+  const d = `${date.getDate()}`.padStart(2, '0');
+  return `${y}-${m}-${d}`;
+};
+
+const startOfDay = (value) => {
+  const d = new Date(value);
+  d.setHours(0, 0, 0, 0);
+  return d;
+};
+
+const endOfDay = (value) => {
+  const d = new Date(value);
+  d.setHours(23, 59, 59, 999);
+  return d;
+};
+
+const safeDateInRange = (value, from, to) => {
+  if (!value) return true;
+  const d = new Date(value);
+  if (Number.isNaN(d.getTime())) return true;
+  return d >= startOfDay(from) && d <= endOfDay(to);
+};
+
+const xmlEscape = (value) =>
+  String(value ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&apos;');
+
+const buildExcelXml = (sheets) => {
+  const sheetXml = sheets
+    .map((sheet) => {
+      const rows = sheet.rows || [];
+      return `
+        <Worksheet ss:Name="${xmlEscape(sheet.name || 'Sheet1')}">
+          <Table>
+            ${rows
+              .map(
+                (row) => `
+              <Row>
+                ${row
+                  .map(
+                    (cell) => `<Cell><Data ss:Type="String">${xmlEscape(cell)}</Data></Cell>`
+                  )
+                  .join('')}
+              </Row>`
+              )
+              .join('')}
+          </Table>
+        </Worksheet>`;
+    })
+    .join('');
+
+  return `<?xml version="1.0"?>
+<?mso-application progid="Excel.Sheet"?>
+<Workbook xmlns="urn:schemas-microsoft-com:office:spreadsheet"
+ xmlns:o="urn:schemas-microsoft-com:office:office"
+ xmlns:x="urn:schemas-microsoft-com:office:excel"
+ xmlns:ss="urn:schemas-microsoft-com:office:spreadsheet"
+ xmlns:html="http://www.w3.org/TR/REC-html40">
+  ${sheetXml}
+</Workbook>`;
+};
+
+const downloadExcelXml = (filename, xmlContent) => {
+  const blob = new Blob([xmlContent], { type: 'application/vnd.ms-excel;charset=utf-8;' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  URL.revokeObjectURL(url);
 };
 
 const SectionHeader = ({ title, subtitle, onRefresh = null, right = null }) => (
@@ -96,6 +211,108 @@ const SectionEmpty = ({ label }) => (
   </div>
 );
 
+const aggregateRevenueFromTransactions = (transactions = []) => {
+  const byPlanMap = new Map();
+  const dailyMap = new Map();
+  const dailyDetails = {};
+  let totalRevenue = 0;
+  let txCount = 0;
+
+  transactions.forEach((tx) => {
+    const amount = Number(tx.amount_cents || 0);
+    const plan = tx.plan_key || 'unknown';
+    const createdAt = tx.created_at ? new Date(tx.created_at) : null;
+    const date = createdAt && !Number.isNaN(createdAt.getTime())
+      ? createdAt.toISOString().slice(0, 10)
+      : null;
+
+    totalRevenue += amount;
+    txCount += 1;
+
+    const planAcc = byPlanMap.get(plan) || { plan_key: plan, count: 0, revenue_cents: 0 };
+    planAcc.count += 1;
+    planAcc.revenue_cents += amount;
+    byPlanMap.set(plan, planAcc);
+
+    if (date) {
+      const dayAcc = dailyMap.get(date) || { date, transactions: 0, revenue_cents: 0 };
+      dayAcc.transactions += 1;
+      dayAcc.revenue_cents += amount;
+      dailyMap.set(date, dayAcc);
+      if (!dailyDetails[date]) dailyDetails[date] = [];
+      dailyDetails[date].push(tx);
+    }
+  });
+
+  const by_plan = Array.from(byPlanMap.values()).sort((a, b) => b.revenue_cents - a.revenue_cents);
+  const daily = Array.from(dailyMap.values()).sort((a, b) => a.date.localeCompare(b.date));
+
+  return {
+    summary: {
+      total_revenue_cents: totalRevenue,
+      successful_transactions: txCount,
+    },
+    by_plan,
+    daily,
+    transactions,
+    daily_details: dailyDetails,
+  };
+};
+
+// TODO(admin): Mock transaction generator for demo/testing only.
+// Remove when mock mode is retired; exports/charts should read from /v1/admin/revenue-report.
+const generateMockRevenueTransactions = (rangeDays = 30, endDateStr = null) => {
+  const today = endDateStr ? new Date(endDateStr) : new Date();
+  const mockCodes = (MOCK_INFLUENCER_CODES || []).map((row) => String(row.code || '').toUpperCase()).filter(Boolean);
+  const plans = [
+    { key: 'basic_monthly', weight: 0.55, base: 1990, span: 800 },
+    { key: 'basic_yearly', weight: 0.2, base: 8999, span: 2200 },
+    { key: 'premium_monthly', weight: 0.2, base: 2990, span: 1400 },
+    { key: 'enterprise', weight: 0.05, base: 19999, span: 4000 },
+  ];
+  const txs = [];
+  let id = 1;
+
+  for (let i = rangeDays - 1; i >= 0; i -= 1) {
+    const date = new Date(today);
+    date.setDate(today.getDate() - i);
+    const daySeed = (date.getDate() * 13 + (date.getMonth() + 1) * 17 + date.getFullYear()) % 97;
+    const count = 3 + (daySeed % 4); // 3..6 per day
+
+    for (let t = 0; t < count; t += 1) {
+      const pickSeed = (daySeed + t * 19) % 100;
+      let acc = 0;
+      let plan = plans[0];
+      for (const p of plans) {
+        acc += p.weight * 100;
+        if (pickSeed <= acc) {
+          plan = p;
+          break;
+        }
+      }
+      const amount = Math.max(100, Math.round(plan.base + ((pickSeed % 11) - 5) * (plan.span / 10)));
+      const created = new Date(date);
+      created.setHours(8 + (t % 10), (t * 11) % 60, 0, 0);
+      txs.push({
+        transaction_id: `mock_tx_${id++}`,
+        user_id: 1000 + ((daySeed + t) % 9),
+        username: `mock_user_${((daySeed + t) % 9) + 1}`,
+        email: `mock_user_${((daySeed + t) % 9) + 1}@example.com`,
+        influencer_code: mockCodes.length ? mockCodes[(daySeed + t) % mockCodes.length] : null,
+        plan_key: plan.key,
+        amount_cents: amount,
+        currency: 'USD',
+        status: 'succeeded',
+        payment_method_type: t % 2 === 0 ? 'card' : 'apple_pay',
+        stripe_payment_intent_id: `mock_pi_${id}`,
+        created_at: created.toISOString(),
+        paid_at: created.toISOString(),
+      });
+    }
+  }
+  return txs.sort((a, b) => (a.created_at < b.created_at ? 1 : -1));
+};
+
 const AdminPanel = () => {
   const apiBaseUrl = getApiBaseUrl();
   const adminApiBaseUrl = useMemo(() => {
@@ -106,10 +323,7 @@ const AdminPanel = () => {
     return trimmed;
   }, [apiBaseUrl]);
 
-  const token = useMemo(
-    () => localStorage.getItem('cryptoai_access_token') || localStorage.getItem('access_token'),
-    []
-  );
+  const token = localStorage.getItem('cryptoai_access_token') || localStorage.getItem('access_token');
 
   const [users, setUsers] = useState([]);
   const [influencers, setInfluencers] = useState([]);
@@ -126,33 +340,45 @@ const AdminPanel = () => {
   const [newInfluencer, setNewInfluencer] = useState({ name: '', referral_code: '' });
   const [newUser, setNewUser] = useState({ username: '', email: '', password: '' });
   const [thresholdInput, setThresholdInput] = useState('0');
-  const [selectedInfluencer, setSelectedInfluencer] = useState(null);
-  const [influencerUsers, setInfluencerUsers] = useState([]);
-  const [influencerUsersLoading, setInfluencerUsersLoading] = useState(false);
-  const [influencerUsersError, setInfluencerUsersError] = useState('');
-  const [influencerUserSearch, setInfluencerUserSearch] = useState('');
   const [editUser, setEditUser] = useState(null);
   const [editInfluencer, setEditInfluencer] = useState(null);
   const [revenueRange, setRevenueRange] = useState('30d');
 
+  // TODO(admin): Mock toggles are temporary. Delete toggles and localStorage keys when mock mode is removed.
   const [useMockRevenue, setUseMockRevenue] = useState(
-    () => localStorage.getItem('admin_use_mock_revenue') === 'true' || !token
+    () => localStorage.getItem('admin_use_mock_revenue') === 'true'
   );
   const [influencerRange, setInfluencerRange] = useState('30d');
   const [useMockInfluencers, setUseMockInfluencers] = useState(
-    () => localStorage.getItem('admin_mock_influencers') === 'true' || !token
+    () => localStorage.getItem('admin_mock_influencers') === 'true'
   );
   const [useMockUsers, setUseMockUsers] = useState(
-    () => localStorage.getItem('admin_mock_users') === 'true' || !token
+    () => localStorage.getItem('admin_mock_users') === 'true'
   );
 
   const [influencerSearchInput, setInfluencerSearchInput] = useState('');
   const [influencerSearchQuery, setInfluencerSearchQuery] = useState('');
   const [userSearchInput, setUserSearchInput] = useState('');
   const [userSearchQuery, setUserSearchQuery] = useState('');
-  const [revenueSearchInput, setRevenueSearchInput] = useState('');
-  const [revenueSearchQuery, setRevenueSearchQuery] = useState('');
+  const [showRevenueSearch, setShowRevenueSearch] = useState(false);
+  const [revenueSearchField, setRevenueSearchField] = useState('user');
+  const [revenueSearchKeywordInput, setRevenueSearchKeywordInput] = useState('');
+  const [revenueSearchFilter, setRevenueSearchFilter] = useState({ field: 'user', keyword: '' });
   const [activeSectionRefresh, setActiveSectionRefresh] = useState('');
+  const todayStr = toDateInput(new Date());
+  const defaultFromStr = toDateInput(new Date(Date.now() - 29 * 24 * 3600 * 1000));
+  const [showRevenueExport, setShowRevenueExport] = useState(false);
+  const [showInfluencerExport, setShowInfluencerExport] = useState(false);
+  const [revenueExportFrom, setRevenueExportFrom] = useState(defaultFromStr);
+  const [revenueExportTo, setRevenueExportTo] = useState(todayStr);
+  const [revenueExportPlan, setRevenueExportPlan] = useState('all');
+  const [influencerExportFrom, setInfluencerExportFrom] = useState(defaultFromStr);
+  const [influencerExportTo, setInfluencerExportTo] = useState(todayStr);
+  const [influencerExportCode, setInfluencerExportCode] = useState('all');
+  const [selectedRevenueDetailTitle, setSelectedRevenueDetailTitle] = useState(null);
+  const [selectedRevenueDetailTransactions, setSelectedRevenueDetailTransactions] = useState([]);
+  const [revenueCustomFrom, setRevenueCustomFrom] = useState(defaultFromStr);
+  const [revenueCustomTo, setRevenueCustomTo] = useState(todayStr);
 
   const headers = useMemo(() => ({
     'Content-Type': 'application/json',
@@ -175,6 +401,29 @@ const AdminPanel = () => {
     if (revenueRange === '30d') return 30;
     return 90;
   }, [revenueRange]);
+  const customRangeDays = useMemo(() => {
+    if (!revenueCustomFrom || !revenueCustomTo) return 30;
+    const from = new Date(revenueCustomFrom);
+    const to = new Date(revenueCustomTo);
+    if (Number.isNaN(from.getTime()) || Number.isNaN(to.getTime())) return 30;
+    const ms = endOfDay(revenueCustomTo).getTime() - startOfDay(revenueCustomFrom).getTime();
+    const days = Math.floor(ms / (24 * 3600 * 1000)) + 1;
+    return Math.max(1, days);
+  }, [revenueCustomFrom, revenueCustomTo]);
+  const effectiveRevenueDays = useMemo(
+    () => (revenueRange === 'custom' ? customRangeDays : rangeDays),
+    [revenueRange, customRangeDays, rangeDays]
+  );
+  const revenueApiQuery = useMemo(() => {
+    if (revenueRange === 'custom' && revenueCustomFrom && revenueCustomTo) {
+      const p = new URLSearchParams({
+        date_from: revenueCustomFrom,
+        date_to: revenueCustomTo,
+      });
+      return p.toString();
+    }
+    return `range_days=${rangeDays}`;
+  }, [revenueRange, revenueCustomFrom, revenueCustomTo, rangeDays]);
 
   const influencerRangeDays = useMemo(() => {
     if (influencerRange === '7d') return 7;
@@ -184,8 +433,7 @@ const AdminPanel = () => {
 
   const debouncedInfluencerSearch = influencerSearchQuery;
   const debouncedUserSearch = userSearchQuery;
-  const debouncedRevenueSearch = revenueSearchQuery;
-
+  // TODO(admin): Mock analytics path. Remove and use server-derived influencer metrics only.
   const mockInfluencerAnalytics = useMemo(() => {
     if (!useMockInfluencers) return null;
     return generateMockInfluencerAnalytics(
@@ -234,31 +482,51 @@ const AdminPanel = () => {
     );
   }, [debouncedUserSearch, users]);
 
+  const filteredRevenueTransactions = useMemo(() => {
+    const txs = revenueReport?.transactions || [];
+    const keyword = (revenueSearchFilter?.keyword || '').trim().toLowerCase();
+    if (!keyword) return txs;
+
+    const field = revenueSearchFilter?.field || 'user';
+    return txs.filter((tx) => {
+      if (field === 'email') {
+        return String(tx.email || '').toLowerCase().includes(keyword);
+      }
+      if (field === 'transaction_id') {
+        return String(tx.transaction_id || '').toLowerCase().includes(keyword);
+      }
+      return (
+        String(tx.username || '').toLowerCase().includes(keyword) ||
+        String(tx.user_id || '').toLowerCase().includes(keyword)
+      );
+    });
+  }, [revenueReport, revenueSearchFilter]);
+  const hasRevenueSearch = !!(revenueSearchFilter?.keyword || '').trim();
+
+  const filteredRevenueReport = useMemo(
+    () => aggregateRevenueFromTransactions(filteredRevenueTransactions),
+    [filteredRevenueTransactions]
+  );
+
   const filteredRevenueDaily = useMemo(() => {
-    const daily = revenueReport?.daily || [];
-    if (!debouncedRevenueSearch) return daily;
-    return daily.filter((row) =>
-      fuzzyMatch(debouncedRevenueSearch, row.date, row.revenue_cents, row.transactions)
-    );
-  }, [debouncedRevenueSearch, revenueReport]);
+    if (!hasRevenueSearch) return revenueReport?.daily || [];
+    return filteredRevenueReport?.daily || [];
+  }, [hasRevenueSearch, revenueReport, filteredRevenueReport]);
 
   const filteredRevenueByPlan = useMemo(() => {
-    const byPlan = revenueReport?.by_plan || [];
-    if (!debouncedRevenueSearch) return byPlan;
-    return byPlan.filter((plan) =>
-      fuzzyMatch(debouncedRevenueSearch, plan.plan_key, plan.count, plan.revenue_cents)
-    );
-  }, [debouncedRevenueSearch, revenueReport]);
+    if (!hasRevenueSearch) return revenueReport?.by_plan || [];
+    return filteredRevenueReport?.by_plan || [];
+  }, [hasRevenueSearch, revenueReport, filteredRevenueReport]);
 
   const filteredRevenueSummary = useMemo(() => {
-    if (!filteredRevenueDaily.length) return revenueReport?.summary;
-    const totals = filteredRevenueDaily.reduce((acc, row) => {
-      acc.total_revenue_cents += Number(row.revenue_cents || 0);
-      acc.successful_transactions += Number(row.transactions || 0);
-      return acc;
-    }, { total_revenue_cents: 0, successful_transactions: 0 });
-    return totals;
-  }, [filteredRevenueDaily, revenueReport]);
+    if (!hasRevenueSearch) return revenueReport?.summary;
+    return filteredRevenueReport?.summary || revenueReport?.summary;
+  }, [hasRevenueSearch, filteredRevenueReport, revenueReport]);
+
+  const openRevenueDetails = (title, rows) => {
+    setSelectedRevenueDetailTitle(title);
+    setSelectedRevenueDetailTransactions(rows || []);
+  };
 
   const sectionState = useMemo(() => ({
     influencers: {
@@ -285,45 +553,252 @@ const AdminPanel = () => {
     filteredRevenueByPlan.length
   ]);
 
+  // TODO(admin): Mock revenue aggregation path. Remove after switching to DB-only revenue report.
   const mockRevenueReport = useMemo(() => {
-    const today = new Date();
-    const daily = [];
-    const base = revenueRange === '7d' ? 12000 : revenueRange === '30d' ? 18000 : 22000;
-    let total = 0;
-    let txCount = 0;
+    const txs = generateMockRevenueTransactions(
+      effectiveRevenueDays,
+      revenueRange === 'custom' ? revenueCustomTo : null
+    );
+    return aggregateRevenueFromTransactions(txs);
+  }, [effectiveRevenueDays, revenueRange, revenueCustomTo]);
 
-    for (let i = rangeDays - 1; i >= 0; i -= 1) {
-      const date = new Date(today);
-      date.setDate(today.getDate() - i);
-      const seed = (date.getDate() * 13 + date.getMonth() * 7 + date.getFullYear()) % 17;
-      const variance = (seed - 8) * 750;
-      const revenue = Math.max(2500, base + variance + i * 120);
-      const transactions = Math.max(3, Math.round(revenue / 4200));
-      total += revenue;
-      txCount += transactions;
-      daily.push({
-        date: date.toISOString().slice(0, 10),
-        revenue_cents: Math.round(revenue),
-        transactions
+  const revenuePlanOptions = useMemo(() => {
+    const plans = (revenueReport?.by_plan || []).map((p) => p.plan_key).filter(Boolean);
+    return Array.from(new Set(plans));
+  }, [revenueReport]);
+
+  const handleExportRevenue = async () => {
+    const from = revenueExportFrom || defaultFromStr;
+    const to = revenueExportTo || todayStr;
+    const plan = revenueExportPlan || 'all';
+
+    try {
+      let exportReport = revenueReport || {};
+      // TODO(admin): Mock export branch. Remove when exports are fully DB-driven.
+      if (useMockRevenue) {
+        const fromTime = startOfDay(from).getTime();
+        const toTime = endOfDay(to).getTime();
+        const days = Math.max(1, Math.floor((toTime - fromTime) / (24 * 3600 * 1000)) + 1);
+        const txs = generateMockRevenueTransactions(days, to);
+        exportReport = aggregateRevenueFromTransactions(
+          txs.filter((tx) => safeDateInRange(tx.created_at, from, to))
+        );
+      } else {
+        const params = new URLSearchParams({ date_from: from, date_to: to });
+        const exportUrl = joinUrl(adminApiBaseUrl, `/v1/admin/revenue-report?${params.toString()}`);
+        exportReport = await fetchJson(exportUrl, { headers });
+      }
+
+      const txRaw = Array.isArray(exportReport?.transactions) ? exportReport.transactions : [];
+      const txFiltered = txRaw.filter((tx) => {
+        if (!safeDateInRange(tx.created_at, from, to)) return false;
+        if (plan !== 'all' && tx.plan_key !== plan) return false;
+        return true;
       });
+      const byPlanMap = new Map();
+      const byDayMap = new Map();
+      txFiltered.forEach((tx) => {
+        const planKey = tx.plan_key || 'unknown';
+        const amount = Number(tx.amount_cents || 0);
+        const dateKey = (tx.created_at || '').slice(0, 10);
+
+        const planAcc = byPlanMap.get(planKey) || { plan_key: planKey, count: 0, revenue_cents: 0 };
+        planAcc.count += 1;
+        planAcc.revenue_cents += amount;
+        byPlanMap.set(planKey, planAcc);
+
+        if (dateKey) {
+          const dayAcc = byDayMap.get(dateKey) || { date: dateKey, transactions: 0, revenue_cents: 0 };
+          dayAcc.transactions += 1;
+          dayAcc.revenue_cents += amount;
+          byDayMap.set(dateKey, dayAcc);
+        }
+      });
+
+      const byPlanRows = [
+        ['plan_key', 'count', 'revenue_cents'],
+        ...Array.from(byPlanMap.values())
+          .sort((a, b) => b.revenue_cents - a.revenue_cents)
+          .map((row) => [row.plan_key, row.count, row.revenue_cents]),
+      ];
+      const dailyRows = [
+        ['date', 'transactions', 'revenue_cents'],
+        ...Array.from(byDayMap.values())
+          .sort((a, b) => a.date.localeCompare(b.date))
+          .map((row) => [row.date, row.transactions, row.revenue_cents]),
+      ];
+      const txRows = [
+        [
+          'transaction_id',
+          'user_id',
+          'username',
+          'email',
+          'plan_key',
+          'amount_cents',
+          'currency',
+          'payment_method_type',
+          'status',
+          'influencer_code',
+          'created_at',
+          'paid_at',
+        ],
+        ...txFiltered.map((tx) => ([
+          tx.transaction_id || '',
+          tx.user_id || '',
+          tx.username || '',
+          tx.email || '',
+          tx.plan_key || '',
+          Number(tx.amount_cents || 0),
+          tx.currency || '',
+          tx.payment_method_type || '',
+          tx.status || '',
+          tx.influencer_code || '',
+          tx.created_at || '',
+          tx.paid_at || '',
+        ])),
+      ];
+
+      const metaRows = [
+        ['export_scope', 'revenue_report'],
+        ['mock_mode', String(!!useMockRevenue)],
+        ['date_from', from],
+        ['date_to', to],
+        ['selected_plan', plan],
+        ['records', String(txFiltered.length)],
+        ['exported_at', new Date().toISOString()],
+      ];
+
+      const xml = buildExcelXml([
+        { name: 'meta', rows: metaRows },
+        { name: 'revenue_transactions', rows: txRows },
+        { name: 'revenue_by_plan', rows: byPlanRows },
+        { name: 'revenue_daily', rows: dailyRows },
+      ]);
+      downloadExcelXml(`revenue_report_${from}_to_${to}.xls`, xml);
+      setShowRevenueExport(false);
+    } catch (err) {
+      setError(err.message || 'Failed to export revenue report');
     }
+  };
 
-    const by_plan = [
-      { plan_key: 'basic_monthly', count: Math.round(txCount * 0.55), revenue_cents: Math.round(total * 0.38) },
-      { plan_key: 'basic_yearly', count: Math.round(txCount * 0.22), revenue_cents: Math.round(total * 0.34) },
-      { plan_key: 'premium_monthly', count: Math.round(txCount * 0.18), revenue_cents: Math.round(total * 0.2) },
-      { plan_key: 'enterprise', count: Math.max(1, Math.round(txCount * 0.05)), revenue_cents: Math.round(total * 0.08) }
-    ];
+  const handleExportInfluencers = async () => {
+    const from = influencerExportFrom || defaultFromStr;
+    const to = influencerExportTo || todayStr;
+    const code = influencerExportCode || 'all';
 
-    return {
-      summary: {
-        total_revenue_cents: total,
-        successful_transactions: txCount
-      },
-      by_plan,
-      daily
-    };
-  }, [rangeDays, revenueRange]);
+    try {
+      let sourceTransactions = [];
+      // TODO(admin): Mock export branch. Remove when exports are fully DB-driven.
+      if (useMockInfluencers) {
+        const fromTime = startOfDay(from).getTime();
+        const toTime = endOfDay(to).getTime();
+        const days = Math.max(1, Math.floor((toTime - fromTime) / (24 * 3600 * 1000)) + 1);
+        sourceTransactions = generateMockRevenueTransactions(days, to)
+          .filter((tx) => safeDateInRange(tx.created_at, from, to));
+      } else {
+        const params = new URLSearchParams({ date_from: from, date_to: to });
+        const exportUrl = joinUrl(adminApiBaseUrl, `/v1/admin/revenue-report?${params.toString()}`);
+        const exportReport = await fetchJson(exportUrl, { headers });
+        sourceTransactions = Array.isArray(exportReport?.transactions) ? exportReport.transactions : [];
+      }
+
+      const nameMap = new Map(
+        (influencerTableRows || []).map((row) => [String(row.referral_code || '').toUpperCase(), row.name || 'Unknown'])
+      );
+
+      const txFiltered = sourceTransactions.filter((tx) => {
+        const txCode = String(tx.influencer_code || '').toUpperCase();
+        if (!txCode) return false;
+        if (!safeDateInRange(tx.created_at, from, to)) return false;
+        if (code !== 'all' && txCode !== String(code).toUpperCase()) return false;
+        return true;
+      });
+
+      const byCodeMap = new Map();
+      txFiltered.forEach((tx) => {
+        const txCode = String(tx.influencer_code || '').toUpperCase();
+        const amount = Number(tx.amount_cents || 0);
+        const acc = byCodeMap.get(txCode) || {
+          code: txCode,
+          influencer: nameMap.get(txCode) || 'Unknown',
+          usage_count: 0,
+          revenue_cents: 0,
+          commission_cents: 0,
+        };
+        acc.usage_count += 1;
+        acc.revenue_cents += amount;
+        byCodeMap.set(txCode, acc);
+      });
+
+      const threshold = Number(thresholdCents || 0);
+      const summaryRows = [
+        ['code', 'influencer', 'usage', 'revenue_cents', 'commission_cents'],
+        ...Array.from(byCodeMap.values())
+          .map((row) => ({
+            ...row,
+            commission_cents: Math.round(Math.max(0, row.revenue_cents - threshold) * 0.3),
+          }))
+          .sort((a, b) => b.revenue_cents - a.revenue_cents)
+          .map((row) => [row.code, row.influencer, row.usage_count, row.revenue_cents, row.commission_cents]),
+      ];
+
+      const txRows = [
+        [
+          'code',
+          'influencer',
+          'transaction_id',
+          'user_id',
+          'username',
+          'email',
+          'plan_key',
+          'amount_cents',
+          'currency',
+          'payment_method_type',
+          'status',
+          'created_at',
+          'paid_at',
+        ],
+        ...txFiltered.map((tx) => {
+          const txCode = String(tx.influencer_code || '').toUpperCase();
+          return [
+            txCode,
+            nameMap.get(txCode) || 'Unknown',
+            tx.transaction_id || '',
+            tx.user_id || '',
+            tx.username || '',
+            tx.email || '',
+            tx.plan_key || '',
+            Number(tx.amount_cents || 0),
+            tx.currency || '',
+            tx.payment_method_type || '',
+            tx.status || '',
+            tx.created_at || '',
+            tx.paid_at || '',
+          ];
+        }),
+      ];
+
+      const metaRows = [
+        ['export_scope', 'influencer_codes_report'],
+        ['mock_mode', String(!!useMockInfluencers)],
+        ['date_from', from],
+        ['date_to', to],
+        ['selected_code', code],
+        ['records', String(txFiltered.length)],
+        ['exported_at', new Date().toISOString()],
+      ];
+
+      const xml = buildExcelXml([
+        { name: 'meta', rows: metaRows },
+        { name: 'influencer_codes_summary', rows: summaryRows },
+        { name: 'influencer_code_transactions', rows: txRows },
+      ]);
+      downloadExcelXml(`influencer_codes_report_${from}_to_${to}.xls`, xml);
+      setShowInfluencerExport(false);
+    } catch (err) {
+      setError(err.message || 'Failed to export influencer codes report');
+    }
+  };
 
   const readResponseError = async (res) => {
     let bodyText = '';
@@ -363,6 +838,9 @@ const AdminPanel = () => {
       name,
       referral_code: code,
       status,
+      is_active: status === 'active',
+      created_at: row.created_at || null,
+      updated_at: row.updated_at || null,
       usage_count: Number(row.usage_count || 0),
       total_revenue_cents: Number(row.total_revenue_cents || 0),
       commission_cents: Number(row.commission_cents || 0),
@@ -389,9 +867,10 @@ const AdminPanel = () => {
         adminApiBaseUrl,
         `/v1/admin/influencers?commission_threshold_cents=${nextThresholdCents}`
       );
-      const revenueUrl = joinUrl(adminApiBaseUrl, '/v1/admin/revenue');
-      const revenueFallbackUrl = joinUrl(adminApiBaseUrl, '/v1/admin/revenue-report');
+      const revenueUrl = joinUrl(adminApiBaseUrl, `/v1/admin/revenue?${revenueApiQuery}`);
+      const revenueFallbackUrl = joinUrl(adminApiBaseUrl, `/v1/admin/revenue-report?${revenueApiQuery}`);
 
+      // TODO(admin): Mock data branches for testing. Remove and always call APIs in production.
       const usersDataPromise = nextUseMockUsers
         ? Promise.resolve({ users: MOCK_USERS })
         : fetchJson(usersUrl, { headers });
@@ -466,7 +945,7 @@ const AdminPanel = () => {
 
   useEffect(() => {
     fetchAdminData(thresholdCents, useMockRevenue, useMockInfluencers, useMockUsers, '');
-  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [revenueApiQuery]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const handleCreateInfluencer = async () => {
     if (!newInfluencer.name || !newInfluencer.referral_code) return;
@@ -563,6 +1042,12 @@ const AdminPanel = () => {
     }
 
     try {
+      const targetCode = (
+        editInfluencer.original_referral_code ||
+        editInfluencer.original_code ||
+        editInfluencer.id ||
+        editInfluencer.referral_code
+      );
       // Backend supports legacy keys: name/referral_code/status
       const payload = {
         name: editInfluencer.name,
@@ -570,7 +1055,7 @@ const AdminPanel = () => {
         status: editInfluencer.status
       };
 
-      const res = await fetch(joinUrl(adminApiBaseUrl, `/v1/admin/influencers/${encodeURIComponent(editInfluencer.id)}`), {
+      const res = await fetch(joinUrl(adminApiBaseUrl, `/v1/admin/influencers/${encodeURIComponent(targetCode)}`), {
         method: 'PATCH',
         credentials: 'include',
         headers,
@@ -625,36 +1110,6 @@ const AdminPanel = () => {
     }
   };
 
-  const loadInfluencerUsers = async (item) => {
-    setSelectedInfluencer(item);
-    setInfluencerUsers([]);
-    setInfluencerUsersError('');
-    setInfluencerUsersLoading(true);
-
-    try {
-      // New route uses influencer_code in path
-      const res = await fetch(
-        joinUrl(adminApiBaseUrl, `/v1/admin/influencers/${encodeURIComponent(item.referral_code)}/users`),
-        { credentials: 'include', headers }
-      );
-      if (!res.ok) throw new Error(await readResponseError(res));
-      const data = await res.json();
-      setInfluencerUsers(data.users || []);
-    } catch (err) {
-      setInfluencerUsersError(err.message || 'Failed to load influencer users');
-    } finally {
-      setInfluencerUsersLoading(false);
-    }
-  };
-
-  const filteredInfluencerUsers = useMemo(() => {
-    if (!influencerUserSearch) return influencerUsers;
-    const needle = influencerUserSearch.toLowerCase();
-    return influencerUsers.filter((u) =>
-      `${u.username} ${u.email} ${u.full_name || ''}`.toLowerCase().includes(needle)
-    );
-  }, [influencerUserSearch, influencerUsers]);
-
   const handleThresholdBlur = () => {
     fetchAdminData(thresholdCents, useMockRevenue, useMockInfluencers, useMockUsers, 'influencers');
   };
@@ -686,6 +1141,19 @@ const AdminPanel = () => {
     fetchAdminData(thresholdCents, useMockRevenue, useMockInfluencers, useMockUsers, 'users');
   const refreshRevenueSection = () =>
     fetchAdminData(thresholdCents, useMockRevenue, useMockInfluencers, useMockUsers, 'revenue');
+  const applyRevenueSearch = () => {
+    setRevenueSearchFilter({
+      field: revenueSearchField,
+      keyword: (revenueSearchKeywordInput || '').trim(),
+    });
+    setShowRevenueSearch(false);
+  };
+  const clearRevenueSearch = () => {
+    setRevenueSearchFilter({ field: 'user', keyword: '' });
+    setRevenueSearchField('user');
+    setRevenueSearchKeywordInput('');
+    setShowRevenueSearch(false);
+  };
 
   useEffect(() => {
     if (useMockRevenue) {
@@ -815,7 +1283,7 @@ const AdminPanel = () => {
         <section className="bg-card border border-border rounded-xl p-6 space-y-4">
           <SectionHeader
             title="Influencer Codes"
-            subtitle="Manage code status, usage and commission preview."
+            subtitle="Manage influencer code status."
             onRefresh={refreshInfluencersSection}
             right={(
               <>
@@ -871,9 +1339,6 @@ const AdminPanel = () => {
                   <th className="text-left py-2">Name</th>
                   <th className="text-left py-2">Code</th>
                   <th className="text-left py-2">Status</th>
-                  <th className="text-right py-2">Usage</th>
-                  <th className="text-right py-2">Revenue</th>
-                  <th className="text-right py-2">Commission</th>
                   <th className="text-right py-2">Actions</th>
                 </tr>
               </thead>
@@ -883,45 +1348,41 @@ const AdminPanel = () => {
                     <td className="py-2">{item.name}</td>
                     <td className="py-2 font-mono">{item.referral_code}</td>
                     <td className="py-2">{item.status}</td>
-                    <td className="py-2 text-right">{item.usage_count}</td>
-                    <td className="py-2 text-right">{formatCurrency(item.total_revenue_cents)}</td>
-                    <td className="py-2 text-right">{formatCurrency(item.commission_cents)}</td>
-                    <td className="py-2 text-right space-x-2">
-                      <button
-                        className="px-2 py-1 text-xs border border-border rounded"
-                        onClick={() => loadInfluencerUsers(item)}
-                      >
-                        View
-                      </button>
-                      <button
-                        className="px-2 py-1 text-xs border border-border rounded"
-                        onClick={() => setEditInfluencer({ ...item })}
-                        disabled={useMockInfluencers}
-                      >
-                        Edit
-                      </button>
-                      <button
-                        className="px-2 py-1 text-xs border border-border rounded"
-                        onClick={() => handleDeleteInfluencer(item)}
-                        disabled={useMockInfluencers}
-                      >
-                        Delete
-                      </button>
-                      {item.status && (
+                    <td className="py-2">
+                      <div className="flex items-center justify-end gap-2">
                         <button
-                          className="px-2 py-1 text-xs border border-border rounded"
-                          onClick={() => handleToggleInfluencer(item)}
+                          className="w-16 py-1 text-xs border border-border rounded text-center"
+                          onClick={() => setEditInfluencer({
+                            ...item,
+                            original_referral_code: item.referral_code,
+                          })}
                           disabled={useMockInfluencers}
                         >
-                          {item.status === 'active' ? 'Disable' : 'Enable'}
+                          Edit
                         </button>
-                      )}
+                        <button
+                          className="w-16 py-1 text-xs border border-border rounded text-center"
+                          onClick={() => handleDeleteInfluencer(item)}
+                          disabled={useMockInfluencers}
+                        >
+                          Delete
+                        </button>
+                        {item.status && (
+                          <button
+                            className="w-16 py-1 text-xs border border-border rounded text-center"
+                            onClick={() => handleToggleInfluencer(item)}
+                            disabled={useMockInfluencers}
+                          >
+                            {item.status === 'active' ? 'Disable' : 'Enable'}
+                          </button>
+                        )}
+                      </div>
                     </td>
                   </tr>
                 ))}
                 {!filteredInfluencerRows.length && (
                   <tr>
-                    <td className="py-4 text-center text-muted-foreground" colSpan={7}>
+                    <td className="py-4 text-center text-muted-foreground" colSpan={4}>
                       No results found.
                     </td>
                   </tr>
@@ -1029,91 +1490,6 @@ const AdminPanel = () => {
           </div>
         </section>
 
-        {selectedInfluencer && (
-          <section className="bg-card border border-border rounded-xl p-6 space-y-4">
-            <div className="flex items-center justify-between">
-              <div>
-                <h2 className="text-lg font-semibold">Influencer Detail</h2>
-                <p className="text-xs text-muted-foreground">Code: {selectedInfluencer.referral_code}</p>
-              </div>
-              <button
-                className="px-3 py-2 text-sm border border-border rounded"
-                onClick={() => setSelectedInfluencer(null)}
-              >
-                Back
-              </button>
-            </div>
-
-            <section className="grid grid-cols-1 md:grid-cols-3 gap-4">
-              <div className="bg-background border border-border rounded-xl p-4">
-                <div className="text-xs uppercase tracking-wide text-muted-foreground">Total Revenue</div>
-                <div className="text-2xl font-semibold">{formatCurrency(selectedInfluencer.total_revenue_cents)}</div>
-              </div>
-              <div className="bg-background border border-border rounded-xl p-4">
-                <div className="text-xs uppercase tracking-wide text-muted-foreground">Usage Count</div>
-                <div className="text-2xl font-semibold">{selectedInfluencer.usage_count}</div>
-              </div>
-              <div className="bg-background border border-border rounded-xl p-4">
-                <div className="text-xs uppercase tracking-wide text-muted-foreground">Commission</div>
-                <div className="text-2xl font-semibold">{formatCurrency(selectedInfluencer.commission_cents)}</div>
-                <div className="text-xs text-muted-foreground mt-1">Threshold: {formatCurrency(thresholdCents)}</div>
-              </div>
-            </section>
-
-            <div className="flex items-center justify-between">
-              <h3 className="text-sm font-semibold">Influencer Users</h3>
-              <input
-                className="px-3 py-2 border border-border rounded-md bg-background text-sm"
-                placeholder="Search users"
-                value={influencerUserSearch}
-                onChange={(e) => setInfluencerUserSearch(e.target.value)}
-              />
-            </div>
-
-            {influencerUsersError && (
-              <div className="bg-red-50 border border-red-200 text-red-700 px-4 py-2 rounded text-sm">
-                {influencerUsersError}
-              </div>
-            )}
-
-            {influencerUsersLoading ? (
-              <div className="text-sm text-muted-foreground">Loading influencer users...</div>
-            ) : (
-              <div className="overflow-x-auto">
-                <table className="min-w-full text-sm">
-                  <thead className="text-muted-foreground">
-                    <tr className="border-b border-border">
-                      <th className="text-left py-2">Username</th>
-                      <th className="text-left py-2">Email</th>
-                      <th className="text-left py-2">Full name</th>
-                      <th className="text-right py-2">Transactions</th>
-                      <th className="text-right py-2">Revenue</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {filteredInfluencerUsers.map((user) => (
-                      <tr key={user.user_id} className="border-b border-border/60 hover:bg-muted/20 transition">
-                        <td className="py-2">{user.username}</td>
-                        <td className="py-2">{user.email}</td>
-                        <td className="py-2">{user.full_name || '-'}</td>
-                        <td className="py-2 text-right">{user.transaction_count}</td>
-                        <td className="py-2 text-right">{formatCurrency(user.revenue_cents)}</td>
-                      </tr>
-                    ))}
-                    {!filteredInfluencerUsers.length && (
-                      <tr>
-                        <td className="py-4 text-center text-muted-foreground" colSpan={5}>
-                          No users found for this influencer.
-                        </td>
-                      </tr>
-                    )}
-                  </tbody>
-                </table>
-              </div>
-            )}
-          </section>
-        )}
-
         <section className="bg-card border border-border rounded-xl p-6 space-y-4">
           <SectionHeader
             title="Revenue Report"
@@ -1121,13 +1497,12 @@ const AdminPanel = () => {
             onRefresh={refreshRevenueSection}
             right={(
               <>
-                <SearchBar
-                  value={revenueSearchInput}
-                  onValueChange={setRevenueSearchInput}
-                  onSearch={() => setRevenueSearchQuery(revenueSearchInput)}
-                  placeholder="Search user, email, transaction id, status..."
-                  className="md:w-80"
-                />
+                <button
+                  className="px-3 py-2 text-xs border border-border rounded-md hover:bg-muted/40 transition"
+                  onClick={() => setShowRevenueSearch(true)}
+                >
+                  Search
+                </button>
                 <div className="flex items-center gap-2 text-xs text-muted-foreground">
                   <span>Mock data</span>
                   <button
@@ -1144,6 +1519,12 @@ const AdminPanel = () => {
                     />
                   </button>
                 </div>
+                <button
+                  className="px-3 py-2 text-xs border border-border rounded-md hover:bg-muted/40 transition"
+                  onClick={() => setShowRevenueExport(true)}
+                >
+                  Export
+                </button>
                 <select
                   className="px-3 py-2 border border-border rounded-md bg-background text-sm"
                   value={revenueRange}
@@ -1151,8 +1532,26 @@ const AdminPanel = () => {
                 >
                   <option value="7d">Last 7 days</option>
                   <option value="30d">Last 30 days</option>
+                  <option value="90d">Last 90 days</option>
                   <option value="custom">Custom</option>
                 </select>
+                {revenueRange === 'custom' && (
+                  <div className="flex items-center gap-2">
+                    <input
+                      type="date"
+                      className="px-3 py-2 border border-border rounded-md bg-background text-sm"
+                      value={revenueCustomFrom}
+                      onChange={(e) => setRevenueCustomFrom(e.target.value)}
+                    />
+                    <span className="text-xs text-muted-foreground">to</span>
+                    <input
+                      type="date"
+                      className="px-3 py-2 border border-border rounded-md bg-background text-sm"
+                      value={revenueCustomTo}
+                      onChange={(e) => setRevenueCustomTo(e.target.value)}
+                    />
+                  </div>
+                )}
               </>
             )}
           />
@@ -1160,6 +1559,11 @@ const AdminPanel = () => {
           {sectionState.revenue.error && (
             <div className="bg-red-50 border border-red-200 text-red-700 px-4 py-2 rounded text-sm">
               {sectionState.revenue.error}
+            </div>
+          )}
+          {!!revenueSearchFilter.keyword && (
+            <div className="text-xs text-muted-foreground">
+              Search: {revenueSearchFilter.field} = "{revenueSearchFilter.keyword}"
             </div>
           )}
           {sectionState.revenue.loading && <SectionLoading label="Loading revenue report..." />}
@@ -1177,30 +1581,31 @@ const AdminPanel = () => {
           </div>
 
           <div className="text-xs text-muted-foreground">
-            Range: {revenueRange === 'custom' ? 'Custom (90d mock)' : revenueRange === '7d' ? 'Last 7 days' : 'Last 30 days'}
-            {!useMockRevenue && ' (API does not provide daily breakdown)'}
+            Range: {revenueRange === 'custom'
+              ? `${revenueCustomFrom || '-'} to ${revenueCustomTo || '-'}`
+              : revenueRange === '7d'
+                ? 'Last 7 days'
+                : revenueRange === '30d'
+                  ? 'Last 30 days'
+                  : 'Last 90 days'}
           </div>
 
           <div className="bg-background border border-border rounded-xl p-4">
             <div className="text-xs uppercase tracking-wide text-muted-foreground mb-2">Revenue Trend</div>
-            {useMockRevenue ? (
-              filteredRevenueDaily.length ? (
-                <div className="h-64">
-                  <ResponsiveContainer width="100%" height="100%">
-                    <LineChart data={filteredRevenueDaily} margin={{ top: 8, right: 16, left: 0, bottom: 8 }}>
-                      <CartesianGrid strokeDasharray="3 3" stroke="rgba(148,163,184,0.2)" />
-                      <XAxis dataKey="date" tick={{ fontSize: 11 }} />
-                      <YAxis tick={{ fontSize: 11 }} tickFormatter={(v) => `$${(v / 100).toFixed(0)}`} />
-                      <Tooltip formatter={(value) => formatCurrency(value)} labelFormatter={(label) => `Date: ${label}`} />
-                      <Line type="monotone" dataKey="revenue_cents" stroke="#38bdf8" strokeWidth={2} dot={false} />
-                    </LineChart>
-                  </ResponsiveContainer>
-                </div>
-              ) : (
-                <div className="text-sm text-muted-foreground">No results found.</div>
-              )
+            {filteredRevenueDaily.length ? (
+              <div className="h-64">
+                <ResponsiveContainer width="100%" height="100%">
+                  <LineChart data={filteredRevenueDaily} margin={{ top: 8, right: 16, left: 0, bottom: 8 }}>
+                    <CartesianGrid strokeDasharray="3 3" stroke="rgba(148,163,184,0.2)" />
+                    <XAxis dataKey="date" tick={{ fontSize: 11 }} />
+                    <YAxis tick={{ fontSize: 11 }} tickFormatter={(v) => `$${(v / 100).toFixed(0)}`} />
+                    <Tooltip formatter={(value) => formatCurrency(value)} labelFormatter={(label) => `Date: ${label}`} />
+                    <Line type="monotone" dataKey="revenue_cents" stroke="#38bdf8" strokeWidth={2} dot={false} />
+                  </LineChart>
+                </ResponsiveContainer>
+              </div>
             ) : (
-              <div className="text-sm text-muted-foreground">Enable mock data to view the daily revenue chart.</div>
+              <div className="text-sm text-muted-foreground">No results found.</div>
             )}
           </div>
 
@@ -1215,7 +1620,27 @@ const AdminPanel = () => {
               </thead>
               <tbody>
                 {filteredRevenueByPlan.map((plan) => (
-                  <tr key={plan.plan_key} className="border-b border-border/60 hover:bg-muted/20 transition">
+                  <tr
+                    key={plan.plan_key}
+                    className="border-b border-border/60 hover:bg-muted/20 transition cursor-pointer"
+                    role="button"
+                    tabIndex={0}
+                    onClick={() => {
+                      const details = (filteredRevenueTransactions || []).filter(
+                        (tx) => tx.plan_key === plan.plan_key
+                      );
+                      openRevenueDetails(`Transactions for Plan: ${plan.plan_key}`, details);
+                    }}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault();
+                        const details = (filteredRevenueTransactions || []).filter(
+                          (tx) => tx.plan_key === plan.plan_key
+                        );
+                        openRevenueDetails(`Transactions for Plan: ${plan.plan_key}`, details);
+                      }
+                    }}
+                  >
                     <td className="py-2">{plan.plan_key}</td>
                     <td className="py-2 text-right">{plan.count}</td>
                     <td className="py-2 text-right">{formatCurrency(plan.revenue_cents)}</td>
@@ -1232,7 +1657,7 @@ const AdminPanel = () => {
             </table>
           </div>
 
-          {useMockRevenue && (
+          {(revenueReport?.daily || []).length > 0 && (
             <div className="overflow-x-auto">
               <table className="min-w-full text-sm">
                 <thead className="text-muted-foreground">
@@ -1244,8 +1669,28 @@ const AdminPanel = () => {
                 </thead>
                 <tbody>
                   {(revenueReport?.daily || []).map((row) => (
-                    <tr key={row.date} className="border-b border-border/60 hover:bg-muted/20 transition">
-                      <td className="py-2">{row.date}</td>
+                    <tr
+                      key={row.date}
+                      className="border-b border-border/60 hover:bg-muted/20 transition cursor-pointer"
+                      role="button"
+                      tabIndex={0}
+                      onClick={() => {
+                        const details = (filteredRevenueTransactions || []).filter(
+                          (tx) => (tx.created_at || '').slice(0, 10) === row.date
+                        );
+                        openRevenueDetails(`Transactions on ${row.date}`, details);
+                      }}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' || e.key === ' ') {
+                          e.preventDefault();
+                          const details = (filteredRevenueTransactions || []).filter(
+                            (tx) => (tx.created_at || '').slice(0, 10) === row.date
+                          );
+                          openRevenueDetails(`Transactions on ${row.date}`, details);
+                        }
+                      }}
+                    >
+                      <td className="py-2 font-medium">{row.date}</td>
                       <td className="py-2 text-right">{row.transactions}</td>
                       <td className="py-2 text-right">{formatCurrency(row.revenue_cents)}</td>
                     </tr>
@@ -1267,9 +1712,249 @@ const AdminPanel = () => {
           onToggleMock={handleToggleMockInfluencers}
           range={influencerRange}
           onRangeChange={setInfluencerRange}
-          mockAnalytics={mockInfluencerAnalytics}
+          onExportClick={() => setShowInfluencerExport(true)}
         />
       </div>
+
+      {showRevenueSearch && (
+        <div className="fixed inset-0 bg-black/40 flex items-center justify-center z-50">
+          <div className="bg-card border border-border rounded-xl p-6 w-full max-w-md space-y-4">
+            <h3 className="text-lg font-semibold">Search Revenue</h3>
+            <div className="space-y-3">
+              <div>
+                <label className="text-xs text-muted-foreground">Field</label>
+                <select
+                  className="w-full mt-1 px-3 py-2 border border-border rounded-md bg-background"
+                  value={revenueSearchField}
+                  onChange={(e) => setRevenueSearchField(e.target.value)}
+                >
+                  <option value="user">User</option>
+                  <option value="email">Email</option>
+                  <option value="transaction_id">Transaction ID</option>
+                </select>
+              </div>
+              <div>
+                <label className="text-xs text-muted-foreground">Keyword</label>
+                <input
+                  className="w-full mt-1 px-3 py-2 border border-border rounded-md bg-background"
+                  placeholder="Enter keyword"
+                  value={revenueSearchKeywordInput}
+                  onChange={(e) => setRevenueSearchKeywordInput(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') applyRevenueSearch();
+                  }}
+                />
+              </div>
+            </div>
+            <div className="flex justify-end gap-2">
+              <button
+                className="px-4 py-2 text-sm border border-border rounded"
+                onClick={clearRevenueSearch}
+              >
+                Clear
+              </button>
+              <button
+                className="px-4 py-2 text-sm border border-border rounded"
+                onClick={() => setShowRevenueSearch(false)}
+              >
+                Cancel
+              </button>
+              <button
+                className="px-4 py-2 text-sm bg-primary text-primary-foreground rounded"
+                onClick={applyRevenueSearch}
+              >
+                Search
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {showRevenueExport && (
+        <div className="fixed inset-0 bg-black/40 flex items-center justify-center z-50">
+          <div className="bg-card border border-border rounded-xl p-6 w-full max-w-md space-y-4">
+            <h3 className="text-lg font-semibold">Export Revenue Report</h3>
+            <div className="space-y-3">
+              <div>
+                <label className="text-xs text-muted-foreground">Date From</label>
+                <input
+                  type="date"
+                  className="w-full mt-1 px-3 py-2 border border-border rounded-md bg-background"
+                  value={revenueExportFrom}
+                  onChange={(e) => setRevenueExportFrom(e.target.value)}
+                />
+              </div>
+              <div>
+                <label className="text-xs text-muted-foreground">Date To</label>
+                <input
+                  type="date"
+                  className="w-full mt-1 px-3 py-2 border border-border rounded-md bg-background"
+                  value={revenueExportTo}
+                  onChange={(e) => setRevenueExportTo(e.target.value)}
+                />
+              </div>
+              <div>
+                <label className="text-xs text-muted-foreground">Plan</label>
+                <select
+                  className="w-full mt-1 px-3 py-2 border border-border rounded-md bg-background"
+                  value={revenueExportPlan}
+                  onChange={(e) => setRevenueExportPlan(e.target.value)}
+                >
+                  <option value="all">All Plans</option>
+                  {revenuePlanOptions.map((plan) => (
+                    <option key={plan} value={plan}>{plan}</option>
+                  ))}
+                </select>
+              </div>
+            </div>
+            <div className="flex justify-end gap-2">
+              <button
+                className="px-4 py-2 text-sm border border-border rounded"
+                onClick={() => setShowRevenueExport(false)}
+              >
+                Cancel
+              </button>
+              <button
+                className="px-4 py-2 text-sm bg-primary text-primary-foreground rounded"
+                onClick={handleExportRevenue}
+              >
+                Export Excel
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {showInfluencerExport && (
+        <div className="fixed inset-0 bg-black/40 flex items-center justify-center z-50">
+          <div className="bg-card border border-border rounded-xl p-6 w-full max-w-md space-y-4">
+            <h3 className="text-lg font-semibold">Export Influencer Codes</h3>
+            <div className="space-y-3">
+              <div>
+                <label className="text-xs text-muted-foreground">Date From</label>
+                <input
+                  type="date"
+                  className="w-full mt-1 px-3 py-2 border border-border rounded-md bg-background"
+                  value={influencerExportFrom}
+                  onChange={(e) => setInfluencerExportFrom(e.target.value)}
+                />
+              </div>
+              <div>
+                <label className="text-xs text-muted-foreground">Date To</label>
+                <input
+                  type="date"
+                  className="w-full mt-1 px-3 py-2 border border-border rounded-md bg-background"
+                  value={influencerExportTo}
+                  onChange={(e) => setInfluencerExportTo(e.target.value)}
+                />
+              </div>
+              <div>
+                <label className="text-xs text-muted-foreground">Influencer</label>
+                <select
+                  className="w-full mt-1 px-3 py-2 border border-border rounded-md bg-background"
+                  value={influencerExportCode}
+                  onChange={(e) => setInfluencerExportCode(e.target.value)}
+                >
+                  <option value="all">All Influencers</option>
+                  {influencerTableRows.map((item) => (
+                    <option key={item.referral_code} value={item.referral_code}>
+                      {item.name} ({item.referral_code})
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </div>
+            <div className="flex justify-end gap-2">
+              <button
+                className="px-4 py-2 text-sm border border-border rounded"
+                onClick={() => setShowInfluencerExport(false)}
+              >
+                Cancel
+              </button>
+              <button
+                className="px-4 py-2 text-sm bg-primary text-primary-foreground rounded"
+                onClick={handleExportInfluencers}
+              >
+                Export Excel
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {selectedRevenueDetailTitle && (
+        <div className="fixed inset-0 bg-black/40 flex items-center justify-center z-50">
+          <div className="bg-card border border-border rounded-xl p-6 w-full max-w-6xl space-y-4">
+            <div className="flex items-center justify-between">
+              <h3 className="text-lg font-semibold">{selectedRevenueDetailTitle}</h3>
+              <button
+                className="px-3 py-2 text-sm border border-border rounded"
+                onClick={() => {
+                  setSelectedRevenueDetailTitle(null);
+                  setSelectedRevenueDetailTransactions([]);
+                }}
+              >
+                Close
+              </button>
+            </div>
+
+            <div className="rounded-lg border border-border/60 overflow-hidden">
+              <div className="overflow-x-auto max-h-[58vh]">
+              <table className="w-full table-fixed text-sm">
+                <colgroup>
+                  <col style={{ width: '16%' }} />
+                  <col style={{ width: '8%' }} />
+                  <col style={{ width: '14%' }} />
+                  <col style={{ width: '20%' }} />
+                  <col style={{ width: '12%' }} />
+                  <col style={{ width: '10%' }} />
+                  <col style={{ width: '10%' }} />
+                  <col style={{ width: '10%' }} />
+                </colgroup>
+                <thead className="text-muted-foreground">
+                  <tr className="border-b border-border bg-muted/20">
+                    <th className="text-left py-2 px-3">Transaction ID</th>
+                    <th className="text-left py-2 px-3">User ID</th>
+                    <th className="text-left py-2 px-3">Username</th>
+                    <th className="text-left py-2 px-3">Email</th>
+                    <th className="text-left py-2 px-3">Plan</th>
+                    <th className="text-right py-2 px-3">Amount</th>
+                    <th className="text-left py-2 px-3">Method</th>
+                    <th className="text-left py-2 px-3">Created At</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {selectedRevenueDetailTransactions.map((tx) => (
+                    <tr
+                      key={tx.transaction_id || `${tx.user_id}-${tx.created_at}-${tx.amount_cents}`}
+                      className="border-b border-border/60"
+                    >
+                      <td className="py-2 px-3 font-mono truncate" title={tx.transaction_id || ''}>{tx.transaction_id || '-'}</td>
+                      <td className="py-2 px-3">{tx.user_id}</td>
+                      <td className="py-2 px-3 truncate" title={tx.username || ''}>{tx.username || '-'}</td>
+                      <td className="py-2 px-3 truncate" title={tx.email || ''}>{tx.email || '-'}</td>
+                      <td className="py-2 px-3 truncate" title={tx.plan_key || ''}>{tx.plan_key || '-'}</td>
+                      <td className="py-2 px-3 text-right">{Number(tx.amount_cents || 0)}</td>
+                      <td className="py-2 px-3 truncate" title={tx.payment_method_type || ''}>{tx.payment_method_type || '-'}</td>
+                      <td className="py-2 px-3 truncate" title={tx.created_at || ''}>
+                        {tx.created_at ? new Date(tx.created_at).toLocaleString() : '-'}
+                      </td>
+                    </tr>
+                  ))}
+                  {selectedRevenueDetailTransactions.length === 0 && (
+                    <tr>
+                      <td className="py-4 text-center text-muted-foreground" colSpan={8}>
+                        No transactions found for this day.
+                      </td>
+                    </tr>
+                  )}
+                </tbody>
+              </table>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
 
       {editUser && (
         <div className="fixed inset-0 bg-black/40 flex items-center justify-center z-50">
@@ -1364,16 +2049,17 @@ const AdminPanel = () => {
                 value={editInfluencer.referral_code || ''}
                 onChange={(e) => setEditInfluencer({
                   ...editInfluencer,
-                  referral_code: e.target.value,
-                  id: e.target.value // keep id aligned if code changes
+                  referral_code: e.target.value
                 })}
               />
-              <input
+              <select
                 className="w-full px-3 py-2 border border-border rounded-md bg-background"
-                placeholder="Status"
                 value={editInfluencer.status || ''}
                 onChange={(e) => setEditInfluencer({ ...editInfluencer, status: e.target.value })}
-              />
+              >
+                <option value="active">active</option>
+                <option value="inactive">inactive</option>
+              </select>
             </div>
             <div className="flex justify-end gap-2 mt-6">
               <button

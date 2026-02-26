@@ -86,7 +86,7 @@ async def accept_disclaimer(payload: models.DisclaimerAcceptRequest, request: Re
         raise HTTPException(status_code=500, detail=str(e))
 
 
-security = HTTPBearer()
+security = HTTPBearer(auto_error=False)
 if stripe:
     stripe.api_key = os.getenv("STRIPE_SECRET_KEY")
 
@@ -114,6 +114,18 @@ def _ensure_admin(current_user: dict) -> None:
         if conn:
             conn.close()
 
+def _get_table_columns(conn, schema: str, table: str) -> set[str]:
+    with conn.cursor() as cur:
+        cur.execute(
+            """
+            SELECT column_name
+            FROM information_schema.columns
+            WHERE table_schema = %s AND table_name = %s
+            """,
+            (schema, table),
+        )
+        return {row[0] for row in cur.fetchall()}
+
 
 # OTP IdP token settings
 OTP_IDP_SECRET = os.getenv("OTP_IDP_SECRET", os.getenv("SECRET_KEY", ""))
@@ -122,13 +134,18 @@ OTP_IDP_AUDIENCE = os.getenv("OTP_IDP_AUDIENCE", "safeguard-app")
 
 
 async def get_current_user_from_bearer(
-    credentials: HTTPAuthorizationCredentials = Depends(security),
+    request: Request,
+    credentials: Optional[HTTPAuthorizationCredentials] = Depends(security),
 ) -> dict:
     """
     From Bearer Token get user.
     """
     try:
-        token = credentials.credentials
+        token: Optional[str] = None
+        if credentials and credentials.credentials:
+            token = credentials.credentials
+        if not token:
+            token = user_auth.get_access_token_from_request(request)
 
         payload = jwt.decode(
             token,
@@ -1395,6 +1412,284 @@ async def admin_list_users(
         if conn:
             conn.close()
 
+@router.post("/admin/users", tags=["Admin"])
+async def admin_create_user(
+    payload: Dict[str, Any] = Body(...),
+    current_user: dict = Depends(get_current_user_from_bearer),
+):
+    _ensure_admin(current_user)
+
+    username = str(payload.get("username") or "").strip()
+    email = str(payload.get("email") or "").strip().lower()
+    raw_password = str(payload.get("password") or "").strip()
+    full_name = payload.get("full_name")
+    role = str(payload.get("role") or "user").strip().lower()
+    user_type = str(payload.get("user_type") or "normal").strip().lower()
+    influencer_code = payload.get("influencer_code")
+
+    if not username or not email or not raw_password:
+        raise HTTPException(status_code=400, detail="username, email and password are required")
+    if role not in {"user", "admin"}:
+        raise HTTPException(status_code=400, detail="role must be 'user' or 'admin'")
+    if user_type not in {"normal", "special"}:
+        raise HTTPException(status_code=400, detail="user_type must be 'normal' or 'special'")
+
+    normalized_code = None
+    if influencer_code is not None and str(influencer_code).strip() != "":
+        normalized_code = str(influencer_code).strip().upper()
+        user_type = "special"
+
+    conn = None
+    cursor = None
+    try:
+        conn = psycopg2.connect(os.getenv("DATABASE_URL"))
+        cursor = conn.cursor(cursor_factory=RealDictCursor)
+        columns = _get_table_columns(conn, "auth", "users")
+
+        if normalized_code:
+            cursor.execute(
+                """
+                SELECT 1
+                FROM auth.influencer_codes
+                WHERE LOWER(code) = LOWER(%s) AND is_active = TRUE
+                LIMIT 1
+                """,
+                (normalized_code,),
+            )
+            if not cursor.fetchone():
+                raise HTTPException(status_code=400, detail="Invalid influencer_code")
+
+        hashed_password = bcrypt.hashpw(raw_password.encode("utf-8"), bcrypt.gensalt()).decode("utf-8")
+
+        insert_data: Dict[str, Any] = {
+            "username": username,
+            "email": email,
+            "hashed_password": hashed_password,
+        }
+        if "full_name" in columns:
+            insert_data["full_name"] = full_name
+        if "role" in columns:
+            insert_data["role"] = role
+        if "user_type" in columns:
+            insert_data["user_type"] = user_type
+        if "influencer_code" in columns:
+            insert_data["influencer_code"] = normalized_code
+        if "created_at" in columns:
+            insert_data["created_at"] = datetime.utcnow()
+        if "updated_at" in columns:
+            insert_data["updated_at"] = datetime.utcnow()
+
+        col_names = list(insert_data.keys())
+        placeholders = ", ".join(["%s"] * len(col_names))
+        cursor.execute(
+            f"""
+            INSERT INTO auth.users ({", ".join(col_names)})
+            VALUES ({placeholders})
+            RETURNING user_id
+            """,
+            [insert_data[k] for k in col_names],
+        )
+        row = cursor.fetchone()
+        if not row:
+            raise HTTPException(status_code=500, detail="Failed to create user")
+        user_id = int(row["user_id"])
+
+        return_cols = [
+            c
+            for c in [
+                "user_id",
+                "username",
+                "email",
+                "full_name",
+                "is_active",
+                "role",
+                "user_type",
+                "influencer_code",
+                "created_at",
+            ]
+            if c in columns or c == "user_id"
+        ]
+        cursor.execute(
+            f"""
+            SELECT {", ".join(return_cols)}
+            FROM auth.users
+            WHERE user_id = %s
+            """,
+            (user_id,),
+        )
+        created_user = cursor.fetchone()
+        conn.commit()
+        return {"success": True, "user": created_user}
+
+    except HTTPException:
+        if conn:
+            conn.rollback()
+        raise
+    except psycopg2.errors.UniqueViolation:
+        if conn:
+            conn.rollback()
+        raise HTTPException(status_code=409, detail="Username or email already exists")
+    finally:
+        if cursor:
+            cursor.close()
+        if conn:
+            conn.close()
+
+
+@router.patch("/admin/users/{user_id}", tags=["Admin"])
+async def admin_update_user(
+    user_id: int,
+    payload: Dict[str, Any] = Body(...),
+    current_user: dict = Depends(get_current_user_from_bearer),
+):
+    _ensure_admin(current_user)
+
+    if not payload:
+        raise HTTPException(status_code=400, detail="No update fields provided")
+
+    if int(current_user.get("user_id", 0)) == user_id and "role" in payload:
+        next_role = str(payload.get("role") or "").strip().lower()
+        if next_role != "admin":
+            raise HTTPException(status_code=400, detail="Cannot downgrade your own admin role")
+
+    conn = None
+    cursor = None
+    try:
+        conn = psycopg2.connect(os.getenv("DATABASE_URL"))
+        cursor = conn.cursor(cursor_factory=RealDictCursor)
+        columns = _get_table_columns(conn, "auth", "users")
+
+        updates: Dict[str, Any] = {}
+        if "username" in payload and "username" in columns:
+            updates["username"] = str(payload["username"]).strip()
+        if "email" in payload and "email" in columns:
+            updates["email"] = str(payload["email"]).strip().lower()
+        if "full_name" in payload and "full_name" in columns:
+            updates["full_name"] = payload["full_name"]
+        if "is_active" in payload and "is_active" in columns:
+            updates["is_active"] = bool(payload["is_active"])
+        if "role" in payload and "role" in columns:
+            role_val = str(payload["role"]).strip().lower()
+            if role_val not in {"user", "admin"}:
+                raise HTTPException(status_code=400, detail="role must be 'user' or 'admin'")
+            updates["role"] = role_val
+        if "user_type" in payload and "user_type" in columns:
+            user_type_val = str(payload["user_type"]).strip().lower()
+            if user_type_val not in {"normal", "special"}:
+                raise HTTPException(status_code=400, detail="user_type must be 'normal' or 'special'")
+            updates["user_type"] = user_type_val
+        if "influencer_code" in payload and "influencer_code" in columns:
+            code = payload.get("influencer_code")
+            normalized_code = None
+            if code is not None and str(code).strip() != "":
+                normalized_code = str(code).strip().upper()
+                cursor.execute(
+                    """
+                    SELECT 1
+                    FROM auth.influencer_codes
+                    WHERE LOWER(code) = LOWER(%s) AND is_active = TRUE
+                    LIMIT 1
+                    """,
+                    (normalized_code,),
+                )
+                if not cursor.fetchone():
+                    raise HTTPException(status_code=400, detail="Invalid influencer_code")
+            updates["influencer_code"] = normalized_code
+        if "new_password" in payload and "hashed_password" in columns:
+            new_password = str(payload["new_password"] or "").strip()
+            if new_password:
+                updates["hashed_password"] = bcrypt.hashpw(
+                    new_password.encode("utf-8"), bcrypt.gensalt()
+                ).decode("utf-8")
+
+        if "updated_at" in columns:
+            updates["updated_at"] = datetime.utcnow()
+
+        if not updates:
+            raise HTTPException(status_code=400, detail="No valid fields to update")
+
+        set_parts = [f"{k} = %s" for k in updates.keys()]
+        values = list(updates.values())
+        values.append(user_id)
+        cursor.execute(
+            f"""
+            UPDATE auth.users
+            SET {", ".join(set_parts)}
+            WHERE user_id = %s
+            """,
+            values,
+        )
+        if cursor.rowcount == 0:
+            raise HTTPException(status_code=404, detail="User not found")
+
+        return_cols = [
+            c
+            for c in [
+                "user_id",
+                "username",
+                "email",
+                "full_name",
+                "is_active",
+                "role",
+                "user_type",
+                "influencer_code",
+                "created_at",
+                "updated_at",
+            ]
+            if c in columns or c == "user_id"
+        ]
+        cursor.execute(
+            f"""
+            SELECT {", ".join(return_cols)}
+            FROM auth.users
+            WHERE user_id = %s
+            """,
+            (user_id,),
+        )
+        user_row = cursor.fetchone()
+        conn.commit()
+        return {"success": True, "user": user_row}
+
+    except HTTPException:
+        if conn:
+            conn.rollback()
+        raise
+    except psycopg2.errors.UniqueViolation:
+        if conn:
+            conn.rollback()
+        raise HTTPException(status_code=409, detail="Username or email already exists")
+    finally:
+        if cursor:
+            cursor.close()
+        if conn:
+            conn.close()
+
+
+@router.delete("/admin/users/{user_id}", tags=["Admin"])
+async def admin_delete_user(
+    user_id: int,
+    current_user: dict = Depends(get_current_user_from_bearer),
+):
+    _ensure_admin(current_user)
+    if int(current_user.get("user_id", 0)) == user_id:
+        raise HTTPException(status_code=400, detail="Cannot delete your own account")
+
+    conn = None
+    cursor = None
+    try:
+        conn = psycopg2.connect(os.getenv("DATABASE_URL"))
+        cursor = conn.cursor()
+        cursor.execute("DELETE FROM auth.users WHERE user_id = %s", (user_id,))
+        if cursor.rowcount == 0:
+            raise HTTPException(status_code=404, detail="User not found")
+        conn.commit()
+        return {"success": True}
+    finally:
+        if cursor:
+            cursor.close()
+        if conn:
+            conn.close()
+
 
 @router.get("/admin/influencers", tags=["Admin"])
 async def admin_list_influencers(
@@ -1464,7 +1759,7 @@ async def admin_create_influencer(
     if not raw_code or not raw_name:
         raise HTTPException(status_code=400, detail="name and referral_code are required")
 
-    code = str(raw_code).strip()
+    code = str(raw_code).strip().upper()
     influencer_name = str(raw_name).strip()
 
     is_active = True
@@ -1548,20 +1843,24 @@ async def admin_update_influencer(
                 f"""
                 UPDATE auth.influencer_codes
                 SET {", ".join(set_parts)}, updated_at = NOW()
-                WHERE code = %s
+                WHERE LOWER(code) = LOWER(%s)
                 """,
                 values,
             )
+            if cursor.rowcount == 0:
+                raise HTTPException(status_code=404, detail="Influencer code not found")
 
         if new_code:
             cursor.execute(
                 """
                 UPDATE auth.influencer_codes
                 SET code = %s, updated_at = NOW()
-                WHERE code = %s
+                WHERE LOWER(code) = LOWER(%s)
                 """,
-                (str(new_code).strip(), influencer_code),
+                (str(new_code).strip().upper(), influencer_code),
             )
+            if cursor.rowcount == 0:
+                raise HTTPException(status_code=404, detail="Influencer code not found")
 
         conn.commit()
         return {"success": True}
@@ -1584,9 +1883,38 @@ async def admin_delete_influencer(
     try:
         conn = psycopg2.connect(os.getenv("DATABASE_URL"))
         cursor = conn.cursor()
-        cursor.execute("DELETE FROM auth.influencer_codes WHERE code = %s", (influencer_code,))
+        cursor.execute(
+            """
+            DELETE FROM auth.influencer_codes
+            WHERE LOWER(code) = LOWER(%s)
+            """,
+            (influencer_code,),
+        )
+        if cursor.rowcount == 0:
+            raise HTTPException(status_code=404, detail="Influencer code not found")
         conn.commit()
-        return {"success": True}
+        return {"success": True, "deleted": True}
+    except psycopg2.errors.ForeignKeyViolation:
+        if conn:
+            conn.rollback()
+        if cursor:
+            cursor.execute(
+                """
+                UPDATE auth.influencer_codes
+                SET is_active = FALSE, updated_at = NOW()
+                WHERE LOWER(code) = LOWER(%s)
+                """,
+                (influencer_code,),
+            )
+            if cursor.rowcount == 0:
+                raise HTTPException(status_code=404, detail="Influencer code not found")
+            conn.commit()
+            return {
+                "success": True,
+                "deleted": False,
+                "deactivated": True,
+                "message": "Influencer code is referenced by users and was deactivated instead.",
+            }
     finally:
         if cursor:
             cursor.close()
@@ -1745,80 +2073,169 @@ async def admin_influencer_codes_analytics(
             conn.close()
 
 
-@router.get("/admin/influencers/{influencer_code}/users", tags=["Admin"])
-async def admin_influencer_users(
-    influencer_code: str,
+@router.get("/admin/revenue-report", tags=["Admin"])
+async def admin_revenue_report(
+    range_days: int = Query(30, ge=1, le=365),
+    date_from: Optional[str] = Query(None, description="Start date YYYY-MM-DD"),
+    date_to: Optional[str] = Query(None, description="End date YYYY-MM-DD"),
     current_user: dict = Depends(get_current_user_from_bearer),
 ):
-    """
-    Users attributed to an influencer_code, derived from payments.stripe_transactions.
-    """
     _ensure_admin(current_user)
     conn = None
     cursor = None
     try:
         conn = psycopg2.connect(os.getenv("DATABASE_URL"))
         cursor = conn.cursor(cursor_factory=RealDictCursor)
+        tx_columns = _get_table_columns(conn, "payments", "stripe_transactions")
+        tx_pk_col = "id" if "id" in tx_columns else ("transaction_id" if "transaction_id" in tx_columns else None)
+        if not tx_pk_col:
+            raise HTTPException(
+                status_code=500,
+                detail="payments.stripe_transactions is missing primary key column (id/transaction_id)",
+            )
+        if "created_at" not in tx_columns:
+            raise HTTPException(
+                status_code=500,
+                detail="payments.stripe_transactions is missing required column created_at",
+            )
+
+        start_dt = None
+        end_exclusive = None
+        if date_from:
+            start_dt = datetime.strptime(date_from, "%Y-%m-%d")
+        if date_to:
+            end_exclusive = datetime.strptime(date_to, "%Y-%m-%d") + timedelta(days=1)
+
+        if start_dt and end_exclusive and start_dt >= end_exclusive:
+            raise HTTPException(status_code=400, detail="date_from must be <= date_to")
+
+        where_sql = []
+        where_params: list[Any] = []
+        if start_dt:
+            where_sql.append("created_at >= %s")
+            where_params.append(start_dt)
+        if end_exclusive:
+            where_sql.append("created_at < %s")
+            where_params.append(end_exclusive)
+        if not where_sql:
+            where_sql.append("created_at >= NOW() - (%s || ' days')::interval")
+            where_params.append(range_days)
+        where_clause = " AND ".join(where_sql)
+        where_clause_t = where_clause.replace("created_at", "t.created_at")
 
         cursor.execute(
-            """
-            SELECT
-                u.user_id,
-                u.username,
-                u.email,
-                u.full_name,
-                u.created_at,
-                COUNT(t.id) AS transaction_count,
-                COALESCE(SUM(t.amount_cents) FILTER (WHERE t.status = 'succeeded'), 0) AS revenue_cents
-            FROM payments.stripe_transactions t
-            JOIN auth.users u ON u.user_id = t.user_id
-            WHERE LOWER(t.influencer_code) = LOWER(%s)
-            GROUP BY u.user_id
-            ORDER BY revenue_cents DESC
-            """,
-            (influencer_code,),
-        )
-        users = cursor.fetchall()
-        return {"success": True, "users": users}
-
-    finally:
-        if cursor:
-            cursor.close()
-        if conn:
-            conn.close()
-
-
-@router.get("/admin/revenue-report", tags=["Admin"])
-async def admin_revenue_report(current_user: dict = Depends(get_current_user_from_bearer)):
-    _ensure_admin(current_user)
-    conn = None
-    cursor = None
-    try:
-        conn = psycopg2.connect(os.getenv("DATABASE_URL"))
-        cursor = conn.cursor(cursor_factory=RealDictCursor)
-
-        cursor.execute(
-            """
+            f"""
             SELECT
                 COUNT(*) FILTER (WHERE status = 'succeeded') AS successful_transactions,
                 COALESCE(SUM(amount_cents) FILTER (WHERE status = 'succeeded'), 0) AS total_revenue_cents
             FROM payments.stripe_transactions
+            WHERE {where_clause}
             """
+            ,
+            tuple(where_params),
         )
         summary = cursor.fetchone()
 
         cursor.execute(
-            """
+            f"""
             SELECT plan_key, COUNT(*) AS count, COALESCE(SUM(amount_cents), 0) AS revenue_cents
             FROM payments.stripe_transactions
             WHERE status = 'succeeded'
+              AND {where_clause}
             GROUP BY plan_key
             ORDER BY revenue_cents DESC
             """
+            ,
+            tuple(where_params),
         )
         by_plan = cursor.fetchall()
 
-        return {"success": True, "summary": summary, "by_plan": by_plan}
+        cursor.execute(
+            f"""
+            SELECT
+              DATE_TRUNC('day', created_at)::date AS day,
+              COUNT(*)::int AS transactions,
+              COALESCE(SUM(amount_cents), 0)::bigint AS revenue_cents
+            FROM payments.stripe_transactions
+            WHERE status = 'succeeded'
+              AND {where_clause}
+            GROUP BY day
+            ORDER BY day ASC
+            """
+            ,
+            tuple(where_params),
+        )
+        daily = cursor.fetchall()
+        daily_rows = []
+        for row in daily:
+            daily_rows.append(
+                {
+                    "date": row["day"].isoformat() if row.get("day") else None,
+                    "transactions": int(row.get("transactions") or 0),
+                    "revenue_cents": int(row.get("revenue_cents") or 0),
+                }
+            )
+
+        cursor.execute(
+            f"""
+            SELECT
+              t.{tx_pk_col} AS transaction_id,
+              t.user_id,
+              u.username,
+              u.email,
+              t.influencer_code,
+              t.plan_key,
+              t.amount_cents,
+              t.currency,
+              t.status,
+              t.payment_method_type,
+              t.stripe_payment_intent_id,
+              t.created_at,
+              t.paid_at
+            FROM payments.stripe_transactions t
+            LEFT JOIN auth.users u ON u.user_id = t.user_id
+            WHERE t.status = 'succeeded'
+              AND {where_clause_t}
+            ORDER BY t.created_at DESC
+            """
+            ,
+            tuple(where_params),
+        )
+        transactions = cursor.fetchall()
+        tx_rows = []
+        daily_details: Dict[str, Any] = {}
+        for tx in transactions:
+            row = {
+                "transaction_id": tx.get("transaction_id"),
+                "user_id": tx.get("user_id"),
+                "username": tx.get("username"),
+                "email": tx.get("email"),
+                "influencer_code": tx.get("influencer_code"),
+                "plan_key": tx.get("plan_key"),
+                "amount_cents": int(tx.get("amount_cents") or 0),
+                "currency": tx.get("currency"),
+                "status": tx.get("status"),
+                "payment_method_type": tx.get("payment_method_type"),
+                "stripe_payment_intent_id": tx.get("stripe_payment_intent_id"),
+                "created_at": tx.get("created_at").isoformat() if tx.get("created_at") else None,
+                "paid_at": tx.get("paid_at").isoformat() if tx.get("paid_at") else None,
+            }
+            tx_rows.append(row)
+            date_key = (tx.get("created_at").date().isoformat() if tx.get("created_at") else None)
+            if date_key:
+                daily_details.setdefault(date_key, []).append(row)
+
+        return {
+            "success": True,
+            "range_days": range_days,
+            "date_from": date_from,
+            "date_to": date_to,
+            "summary": summary,
+            "by_plan": by_plan,
+            "daily": daily_rows,
+            "transactions": tx_rows,
+            "daily_details": daily_details,
+        }
 
     finally:
         if cursor:
@@ -1828,8 +2245,18 @@ async def admin_revenue_report(current_user: dict = Depends(get_current_user_fro
 
 
 @router.get("/admin/revenue", tags=["Admin"])
-async def admin_revenue(current_user: dict = Depends(get_current_user_from_bearer)):
-    return await admin_revenue_report(current_user)
+async def admin_revenue(
+    range_days: int = Query(30, ge=1, le=365),
+    date_from: Optional[str] = Query(None),
+    date_to: Optional[str] = Query(None),
+    current_user: dict = Depends(get_current_user_from_bearer),
+):
+    return await admin_revenue_report(
+        range_days=range_days,
+        date_from=date_from,
+        date_to=date_to,
+        current_user=current_user,
+    )
 
 
 @router.get("/influencers/validate", tags=["Influencers"])
