@@ -338,7 +338,7 @@ const AdminPanel = () => {
   });
 
   const [newInfluencer, setNewInfluencer] = useState({ name: '', referral_code: '' });
-  const [newUser, setNewUser] = useState({ username: '', email: '', password: '' });
+  const [newUser, setNewUser] = useState({ username: '', email: '', full_name: '', password: '' });
   const [thresholdInput, setThresholdInput] = useState('0');
   const [editUser, setEditUser] = useState(null);
   const [editInfluencer, setEditInfluencer] = useState(null);
@@ -970,7 +970,7 @@ const AdminPanel = () => {
   };
 
   const handleCreateUser = async () => {
-    if (!newUser.username || !newUser.email || !newUser.password) return;
+    if (!newUser.username || !newUser.email || !newUser.full_name || !newUser.password) return;
     setError('');
     setSuccess('');
 
@@ -982,7 +982,7 @@ const AdminPanel = () => {
         body: JSON.stringify(newUser)
       });
       if (!res.ok) throw new Error(await readResponseError(res));
-      setNewUser({ username: '', email: '', password: '' });
+      setNewUser({ username: '', email: '', full_name: '', password: '' });
       setSuccess('User created successfully.');
       fetchAdminData(thresholdCents, useMockRevenue, useMockInfluencers, useMockUsers, 'users');
     } catch (err) {
@@ -1250,33 +1250,43 @@ const AdminPanel = () => {
               Mock users mode is enabled. Write operations are disabled.
             </div>
           )}
-          <div className="grid grid-cols-1 md:grid-cols-4 gap-3">
-            <input
-              className="px-3 py-2 border border-border rounded-md bg-background"
-              placeholder="Username"
-              value={newUser.username}
-              onChange={(e) => setNewUser({ ...newUser, username: e.target.value })}
-            />
-            <input
-              className="px-3 py-2 border border-border rounded-md bg-background"
-              placeholder="Email"
-              value={newUser.email}
-              onChange={(e) => setNewUser({ ...newUser, email: e.target.value })}
-            />
-            <input
-              className="px-3 py-2 border border-border rounded-md bg-background"
-              placeholder="Password"
-              type="password"
-              value={newUser.password}
-              onChange={(e) => setNewUser({ ...newUser, password: e.target.value })}
-            />
-            <button
-              className="px-4 py-2 rounded-md bg-primary text-primary-foreground font-medium"
-              onClick={handleCreateUser}
-              disabled={useMockUsers}
-            >
-              Add User
-            </button>
+          <div className="space-y-3">
+            <div className="grid grid-cols-1 md:grid-cols-4 gap-3">
+              <input
+                className="px-3 py-2 border border-border rounded-md bg-background"
+                placeholder="Username"
+                value={newUser.username}
+                onChange={(e) => setNewUser({ ...newUser, username: e.target.value })}
+              />
+              <input
+                className="px-3 py-2 border border-border rounded-md bg-background"
+                placeholder="Email"
+                value={newUser.email}
+                onChange={(e) => setNewUser({ ...newUser, email: e.target.value })}
+              />
+              <input
+                className="px-3 py-2 border border-border rounded-md bg-background"
+                placeholder="Full name"
+                value={newUser.full_name}
+                onChange={(e) => setNewUser({ ...newUser, full_name: e.target.value })}
+              />
+              <input
+                className="px-3 py-2 border border-border rounded-md bg-background"
+                placeholder="Password"
+                type="password"
+                value={newUser.password}
+                onChange={(e) => setNewUser({ ...newUser, password: e.target.value })}
+              />
+            </div>
+            <div className="flex justify-stretch md:justify-end">
+              <button
+                className="w-full md:w-48 px-4 py-2 rounded-md bg-primary text-primary-foreground font-medium"
+                onClick={handleCreateUser}
+                disabled={useMockUsers}
+              >
+                Add User
+              </button>
+            </div>
           </div>
         </section>
 

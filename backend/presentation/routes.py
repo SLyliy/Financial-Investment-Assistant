@@ -209,7 +209,7 @@ async def register(user_data: models.UserRegisterRequest, response: Response):
                     user_id=u["user_id"],
                     username=u["username"],
                     email=u["email"],
-                    full_name=u["full_name"],
+                    full_name=u.get("full_name") or u.get("username") or "",
                     is_active=u["is_active"],
                     user_type=u.get("user_type", "normal"),
                     influencer_code=u.get("influencer_code"),
@@ -266,7 +266,7 @@ async def login(user_data: models.UserLoginRequest, response: Response):
                     user_id=u["user_id"],
                     username=u["username"],
                     email=u["email"],
-                    full_name=u["full_name"],
+                    full_name=u.get("full_name") or u.get("username") or "",
                     is_active=u["is_active"],
                     user_type=u.get("user_type", "normal"),
                     influencer_code=u.get("influencer_code"),
@@ -424,7 +424,7 @@ async def exchange_otp_token(request_data: models.OtpExchangeRequest, response: 
             user_id=int(user_id),
             username=username,
             email=email,
-            full_name=user.get("full_name"),
+            full_name=user.get("full_name") or user.get("username") or "",
             is_active=user.get("is_active", True),
         )
 
@@ -469,7 +469,7 @@ async def get_current_user(
             user_id=current_user["user_id"],
             username=current_user["username"],
             email=current_user["email"],
-            full_name=current_user["full_name"],
+            full_name=current_user.get("full_name") or current_user.get("username") or "",
             is_active=current_user["is_active"],
             user_type=current_user.get("user_type", "normal"),
             influencer_code=current_user.get("influencer_code"),
@@ -1422,13 +1422,13 @@ async def admin_create_user(
     username = str(payload.get("username") or "").strip()
     email = str(payload.get("email") or "").strip().lower()
     raw_password = str(payload.get("password") or "").strip()
-    full_name = payload.get("full_name")
+    full_name = str(payload.get("full_name") or "").strip()
     role = str(payload.get("role") or "user").strip().lower()
     user_type = str(payload.get("user_type") or "normal").strip().lower()
     influencer_code = payload.get("influencer_code")
 
-    if not username or not email or not raw_password:
-        raise HTTPException(status_code=400, detail="username, email and password are required")
+    if not username or not email or not raw_password or not full_name:
+        raise HTTPException(status_code=400, detail="username, email, password and full_name are required")
     if role not in {"user", "admin"}:
         raise HTTPException(status_code=400, detail="role must be 'user' or 'admin'")
     if user_type not in {"normal", "special"}:
