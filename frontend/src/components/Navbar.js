@@ -11,7 +11,8 @@ import {
   FaCog, 
   FaUserCircle, 
   FaCreditCard, 
-  FaChartLine
+  FaChartLine,
+  FaUserShield
 } from 'react-icons/fa';
 import { useAuth } from '../context/AuthContext';
 import { apiService } from '../services/api';
@@ -38,6 +39,7 @@ const Navbar = () => {
   const [marketSentiment, setMarketSentiment] = useState(null);
   const [sentimentLoading, setSentimentLoading] = useState(true);
   const [usingMockData, setUsingMockData] = useState(false);
+  const [hasAdminAccess, setHasAdminAccess] = useState(false);
   const { user, logout } = useAuth();
   const navigate = useNavigate();
   const location = useLocation();
@@ -96,6 +98,44 @@ const Navbar = () => {
     logout();
     navigate('/');
   };
+  const roleIsAdmin = String(user?.role || '').toLowerCase() === 'admin';
+  const isAdmin = roleIsAdmin || hasAdminAccess;
+
+  useEffect(() => {
+    let mounted = true;
+    const probeAdminAccess = async () => {
+      if (!user) {
+        if (mounted) setHasAdminAccess(false);
+        return;
+      }
+      if (roleIsAdmin) {
+        if (mounted) setHasAdminAccess(true);
+        return;
+      }
+      try {
+        const token =
+          localStorage.getItem('cryptoai_access_token') ||
+          localStorage.getItem('access_token');
+        if (!token) {
+          if (mounted) setHasAdminAccess(false);
+          return;
+        }
+        await apiService.makeRequest('/admin/users?limit=1&offset=0', {
+          method: 'GET',
+          headers: {
+            Authorization: `Bearer ${token}`,
+          },
+        });
+        if (mounted) setHasAdminAccess(true);
+      } catch (_) {
+        if (mounted) setHasAdminAccess(false);
+      }
+    };
+    probeAdminAccess();
+    return () => {
+      mounted = false;
+    };
+  }, [user, roleIsAdmin]);
 
   return (
     <motion.nav 
@@ -241,6 +281,12 @@ const Navbar = () => {
                       <FaCreditCard className="text-base" />
                       <span>Pricing</span>
                     </DropdownMenuItem>
+                    {isAdmin ? (
+                      <DropdownMenuItem onClick={() => navigate('/admin')}>
+                        <FaUserShield className="text-base" />
+                        <span>Admin</span>
+                      </DropdownMenuItem>
+                    ) : null}
                     <DropdownMenuSeparator />
                     <DropdownMenuItem 
                       onClick={handleLogout}
@@ -382,6 +428,12 @@ const Navbar = () => {
                         <FaCreditCard />
                         Pricing
                       </Button>
+                      {isAdmin ? (
+                        <Button variant="secondary" onClick={() => { navigate('/admin'); setIsOpen(false); }} className="w-full justify-start">
+                          <FaUserShield />
+                          Admin
+                        </Button>
+                      ) : null}
                       <Button variant="destructive" onClick={() => { handleLogout(); setIsOpen(false); }} className="w-full justify-start">
                         <FaSignOutAlt />
                         Logout

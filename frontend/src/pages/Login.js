@@ -3,6 +3,7 @@ import { motion } from 'framer-motion';
 import { Link, useNavigate } from 'react-router-dom';
 import { Bitcoin, Eye, EyeOff, Mail, Lock, AlertCircle } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
+import { apiService } from '../services/api';
 
 const Login = () => {
   const [formData, setFormData] = useState({
@@ -63,6 +64,40 @@ const Login = () => {
     return typeof msg === 'string' ? msg.replace(/^[0-9]{3}:\s*/, '') : msg;
   }
 
+  const resolveCurrentRole = async (candidateRole) => {
+    const direct = String(candidateRole || '').toLowerCase();
+    if (direct) return direct;
+    try {
+      const username = localStorage.getItem('cryptoai_username');
+      const token =
+        localStorage.getItem('cryptoai_access_token') ||
+        localStorage.getItem('access_token');
+      if (!username || !token) return '';
+      const me = await apiService.getCurrentUser(username, token);
+      return String(me?.role || '').toLowerCase();
+    } catch (_) {
+      return '';
+    }
+  };
+
+  const hasAdminAccess = async () => {
+    try {
+      const token =
+        localStorage.getItem('cryptoai_access_token') ||
+        localStorage.getItem('access_token');
+      if (!token) return false;
+      await apiService.makeRequest('/admin/users?limit=1&offset=0', {
+        method: 'GET',
+        headers: {
+          Authorization: `Bearer ${token}`,
+        },
+      });
+      return true;
+    } catch (_) {
+      return false;
+    }
+  };
+
   const handleSubmit = async (e) => {
     e.preventDefault();
     setError('');
@@ -79,9 +114,10 @@ const Login = () => {
         isAdminLogin ? "" : formData.influencerCode
       );
       if (result.success) {
-        const role = String(result.role || 'user').toLowerCase();
+        const role = await resolveCurrentRole(result.role);
         if (isAdminLogin) {
-          if (role !== 'admin') {
+          const isAdmin = role === 'admin' || (await hasAdminAccess());
+          if (!isAdmin) {
             await logout();
             setError('This account is not an admin account.');
             return;
@@ -155,9 +191,10 @@ const Login = () => {
     try {
       const result = await verifyOtpLogin(formData.email, otpCode.trim());
       if (result.success) {
-        const role = String(result.role || 'user').toLowerCase();
+        const role = await resolveCurrentRole(result.role);
         if (isAdminLogin) {
-          if (role !== 'admin') {
+          const isAdmin = role === 'admin' || (await hasAdminAccess());
+          if (!isAdmin) {
             await logout();
             setError('This account is not an admin account.');
             return;
