@@ -45,6 +45,8 @@ export const AuthProvider = ({ children }) => {
           name: response.full_name,
           username: response.username,
           is_active: response.is_active,
+          role: response.role || 'user',
+          user_type: response.user_type || 'normal',
           preferences: preferences?.preferences || null
         };
         
@@ -86,6 +88,8 @@ export const AuthProvider = ({ children }) => {
           name: response.user.full_name,
           username: response.user.username,
           is_active: response.user.is_active,
+          role: response.user.role || 'user',
+          user_type: response.user.user_type || 'normal',
           preferences: preferences?.preferences || null
         };
         
@@ -97,7 +101,8 @@ export const AuthProvider = ({ children }) => {
         return { 
           success: true, 
           message: response.message,
-          hasPreferences: hasPreferences
+          hasPreferences: hasPreferences,
+          role: response.user.role || 'user',
         };
       } else {
         return { success: false, message: response.message || 'Login failed' };
@@ -155,6 +160,8 @@ export const AuthProvider = ({ children }) => {
         name: exchangeResp.user.full_name,
         username: exchangeResp.user.username,
         is_active: exchangeResp.user.is_active,
+        role: exchangeResp.user.role || 'user',
+        user_type: exchangeResp.user.user_type || 'normal',
         preferences: null,
       };
 
@@ -163,7 +170,12 @@ export const AuthProvider = ({ children }) => {
       localStorage.setItem('cryptoai_username', exchangeResp.user.username);
       setUser(userData);
 
-      return { success: true, message: exchangeResp.message, hasPreferences: false };
+      return {
+        success: true,
+        message: exchangeResp.message,
+        hasPreferences: false,
+        role: exchangeResp.user.role || 'user',
+      };
     } catch (error) {
       return { success: false, message: error.message || 'OTP login failed' };
     }
@@ -180,6 +192,8 @@ export const AuthProvider = ({ children }) => {
           name: response.user.full_name,
           username: response.user.username,
           is_active: response.user.is_active,
+          role: response.user.role || 'user',
+          user_type: response.user.user_type || 'normal',
           preferences: null
         };
         

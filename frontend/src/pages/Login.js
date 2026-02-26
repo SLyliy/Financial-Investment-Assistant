@@ -18,10 +18,11 @@ const Login = () => {
   const [otpCode, setOtpCode] = useState('');
   const [devOtp, setDevOtp] = useState('');
   const [loginMode, setLoginMode] = useState('password');
+  const [isAdminLogin, setIsAdminLogin] = useState(false);
   const [fieldErrors, setFieldErrors] = useState({});
   const [touched, setTouched] = useState({});
 
-  const { login, sendOtp, verifyOtpLogin } = useAuth();
+  const { login, sendOtp, verifyOtpLogin, logout } = useAuth();
   const navigate = useNavigate();
   const isDev = typeof import.meta !== 'undefined' && import.meta.env && import.meta.env.DEV;
 
@@ -72,8 +73,23 @@ const Login = () => {
     if (Object.keys(errors).length > 0) return;
     setLoading(true);
     try {
-      const result = await login(formData.email, formData.password, formData.influencerCode);
+      const result = await login(
+        formData.email,
+        formData.password,
+        isAdminLogin ? "" : formData.influencerCode
+      );
       if (result.success) {
+        const role = String(result.role || 'user').toLowerCase();
+        if (isAdminLogin) {
+          if (role !== 'admin') {
+            await logout();
+            setError('This account is not an admin account.');
+            return;
+          }
+          setSuccess('Admin login successful.');
+          setTimeout(() => navigate('/admin'), 500);
+          return;
+        }
         setSuccess(result.message);
         setTimeout(() => {
           // Check if user has preferences, if not redirect to preferences page
@@ -139,6 +155,17 @@ const Login = () => {
     try {
       const result = await verifyOtpLogin(formData.email, otpCode.trim());
       if (result.success) {
+        const role = String(result.role || 'user').toLowerCase();
+        if (isAdminLogin) {
+          if (role !== 'admin') {
+            await logout();
+            setError('This account is not an admin account.');
+            return;
+          }
+          setSuccess('Admin login successful.');
+          setTimeout(() => navigate('/admin'), 500);
+          return;
+        }
         setSuccess(result.message || 'OTP login successful.');
         setTimeout(() => {
           if (result.hasPreferences === false) {
@@ -212,17 +239,50 @@ const Login = () => {
       >
         {/* Header */}
         <div className="text-center mb-8">
-          <motion.div
-            className="flex items-center justify-center gap-3 text-3xl font-bold mb-6"
-            whileHover={{ scale: 1.05 }}
-            whileTap={{ scale: 0.95 }}
-          >
-            <Bitcoin className="h-10 w-10 text-primary drop-shadow-[0_0_10px_rgba(102,126,234,0.5)]" />
-            <span className="bg-gradient-to-r from-[#667eea] to-[#764ba2] bg-clip-text text-transparent">
-              Safe Guard
-            </span>
-          </motion.div>
-          <h2 className="text-3xl font-bold text-foreground mb-2">Welcome Back</h2>
+          <div className="relative inline-block group">
+            <motion.div
+              className="flex items-center justify-center gap-3 text-3xl font-bold mb-6"
+              onClick={() => {
+                setIsAdminLogin((prev) => !prev);
+                setError('');
+                setSuccess('');
+              }}
+              role="button"
+              tabIndex={0}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' || e.key === ' ') {
+                  e.preventDefault();
+                  setIsAdminLogin((prev) => !prev);
+                  setError('');
+                  setSuccess('');
+                }
+              }}
+              style={{ cursor: 'pointer' }}
+              whileHover={{ scale: 1.05 }}
+              whileTap={{ scale: 0.95 }}
+            >
+              <Bitcoin className="h-10 w-10 text-primary drop-shadow-[0_0_10px_rgba(102,126,234,0.5)]" />
+              <span className="bg-gradient-to-r from-[#667eea] to-[#764ba2] bg-clip-text text-transparent">
+                Safe Guard
+              </span>
+            </motion.div>
+            {!isAdminLogin ? (
+              <button
+                type="button"
+                onClick={() => {
+                  setIsAdminLogin((prev) => !prev);
+                  setError('');
+                  setSuccess('');
+                }}
+                className="absolute left-1/2 -translate-x-1/2 -top-3 px-3 py-1 rounded-md text-xs border transition-opacity opacity-0 group-hover:opacity-100 bg-card border-border text-foreground"
+              >
+                Admin
+              </button>
+            ) : null}
+          </div>
+          <h2 className="text-3xl font-bold text-foreground mb-2">
+            {isAdminLogin ? 'Admin Login' : 'Welcome Back'}
+          </h2>
           <p className="text-muted-foreground">Sign in to your account to continue</p>
         </div>
 
@@ -298,20 +358,21 @@ const Login = () => {
             </button>
           </div>
           
-          {/* Influencer code*/}
-          <div className="space-y-2">
-            <label className="text-sm font-medium text-gray-700 dark:text-gray-200">
-              Influencer code (optional)
-            </label>
-            <input
-              type="text"
-              name="influencerCode"
-              value={formData.influencerCode}
-              onChange={handleChange}
-              placeholder="e.g. Ursh-01"
-              className="w-full px-4 py-3 bg-gray-50 dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-xl"
-            />
-          </div>
+          {!isAdminLogin && (
+            <div className="space-y-2">
+              <label className="text-sm font-medium text-gray-700 dark:text-gray-200">
+                Influencer code (optional)
+              </label>
+              <input
+                type="text"
+                name="influencerCode"
+                value={formData.influencerCode}
+                onChange={handleChange}
+                placeholder="e.g. Ursh-01"
+                className="w-full px-4 py-3 bg-gray-50 dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-xl"
+              />
+            </div>
+          )}
           
 
           {loginMode === 'password' && (
