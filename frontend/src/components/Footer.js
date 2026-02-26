@@ -1,8 +1,8 @@
 import React, { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { motion } from 'framer-motion';
+import logoShield from '../picture/logo_shield.png';
 import {
-  FaBitcoin,
   FaTwitter,
   FaGithub,
   FaLinkedin,
@@ -40,27 +40,31 @@ const Footer = () => {
             whileInView={{ opacity: 1, y: 0 }}
             transition={{ duration: 0.6 }}
           >
-            <div className="flex items-start gap-3">
-              <FaBitcoin className="text-3xl text-primary mt-1 flex-shrink-0" />
+            <div className="grid grid-cols-[2.5rem_1fr] gap-x-3 gap-y-4">
+              <img
+                src={logoShield}
+                alt="Safe Guard Logo"
+                className="w-20 h-20 flex-shrink-0 object-contain"
+              />
               <div className="space-y-2">
                 <h3 className="text-xl font-bold text-foreground">Safe Guard</h3>
                 <p className="text-sm text-muted-foreground leading-relaxed">
                   Your intelligent crypto companion for informed investment decisions
                 </p>
               </div>
-            </div>
-            <div className="space-y-2 pt-4">
-              <div className="flex items-center gap-2 text-sm text-muted-foreground">
-                <FaShieldAlt className="text-primary" />
-                <span>Secure & Reliable</span>
-              </div>
-              <div className="flex items-center gap-2 text-sm text-muted-foreground">
-                <FaChartLine className="text-primary" />
-                <span>Real-time Data</span>
-              </div>
-              <div className="flex items-center gap-2 text-sm text-muted-foreground">
-                <FaGlobe className="text-primary" />
-                <span>Global Coverage</span>
+              <div className="col-start-2 space-y-2">
+                <div className="flex items-center gap-2 text-sm text-muted-foreground">
+                  <FaShieldAlt className="text-primary" />
+                  <span>Secure & Reliable</span>
+                </div>
+                <div className="flex items-center gap-2 text-sm text-muted-foreground">
+                  <FaChartLine className="text-primary" />
+                  <span>Real-time Data</span>
+                </div>
+                <div className="flex items-center gap-2 text-sm text-muted-foreground">
+                  <FaGlobe className="text-primary" />
+                  <span>Global Coverage</span>
+                </div>
               </div>
             </div>
           </motion.div>
