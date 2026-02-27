@@ -25,24 +25,56 @@ ACCESS_TOKEN_EXPIRE_MINUTES = int(os.getenv("ACCESS_TOKEN_EXPIRE_MINUTES", "30")
 # DEV TEST FLAG:
 # When enabled, all existing users are promoted to admin and newly created users default to admin.
 # Set FORCE_ALL_USERS_ADMIN_DEV=false to disable this behavior.
-FORCE_ALL_USERS_ADMIN_DEV = os.getenv("FORCE_ALL_USERS_ADMIN_DEV", "true").lower() == "true"
+FORCE_ALL_USERS_ADMIN_DEV = os.getenv("FORCE_ALL_USERS_ADMIN_DEV", "false").lower() == "true"
+
+# Comma-separated usernames/emails that should always have admin role.
+# Example: ADMIN_USERS_ALLOWLIST=alice,admin@example.com,bob
+ADMIN_USERS_ALLOWLIST = os.getenv("ADMIN_USERS_ALLOWLIST", "")
 
 
-def _promote_all_users_to_admin_for_dev(conn) -> None:
+def _parse_admin_allowlist() -> set[str]:
+    return {item.strip().lower() for item in ADMIN_USERS_ALLOWLIST.split(",") if item.strip()}
+
+
+def _is_allowlisted_admin(username: Optional[str], email: Optional[str]) -> bool:
+    allowed = _parse_admin_allowlist()
+    if not allowed:
+        return False
+    username_norm = str(username or "").strip().lower()
+    email_norm = str(email or "").strip().lower()
+    return (username_norm in allowed) or (email_norm in allowed)
+
+
+def _apply_admin_role_policy(conn) -> None:
     """
-    DEV/TEST ONLY:
-    Promote every user role to 'admin' to simplify admin-feature testing.
+    Apply admin role policy:
+    1) optional dev flag: promote all users to admin
+    2) allowlist: ensure listed usernames/emails are admin
     """
-    if not FORCE_ALL_USERS_ADMIN_DEV:
-        return
     with conn.cursor() as cur:
-        cur.execute(
-            """
-            UPDATE auth.users
-            SET role = 'admin'
-            WHERE role IS DISTINCT FROM 'admin'
-            """
-        )
+        if FORCE_ALL_USERS_ADMIN_DEV:
+            cur.execute(
+                """
+                UPDATE auth.users
+                SET role = 'admin'
+                WHERE role IS DISTINCT FROM 'admin'
+                """
+            )
+
+        allowlist = list(_parse_admin_allowlist())
+        if allowlist:
+            cur.execute(
+                """
+                UPDATE auth.users
+                SET role = 'admin'
+                WHERE role IS DISTINCT FROM 'admin'
+                  AND (
+                    LOWER(username) = ANY(%s)
+                    OR LOWER(email) = ANY(%s)
+                  )
+                """,
+                (allowlist, allowlist),
+            )
 
 
 def _normalize_code(code):
@@ -202,8 +234,8 @@ def user_signup(full_name, username, email, password, influencer_code: Optional[
         print("Setting timezone to UTC...")
         cursor.execute("SET TIME ZONE 'UTC';")
 
-        # DEV/TEST MODE: make sure all existing users are admin.
-        _promote_all_users_to_admin_for_dev(conn)
+        # Apply admin role policy before creating users.
+        _apply_admin_role_policy(conn)
 
         hashed_password = bcrypt.hashpw(password.encode("utf-8"), bcrypt.gensalt()).decode("utf-8")
 
@@ -249,7 +281,7 @@ def user_signup(full_name, username, email, password, influencer_code: Optional[
                 username,
                 email,
                 hashed_password,
-                "admin" if FORCE_ALL_USERS_ADMIN_DEV else "user",
+                "admin" if (FORCE_ALL_USERS_ADMIN_DEV or _is_allowlisted_admin(username, email)) else "user",
                 user_type,
                 db_code,
             ),
@@ -297,7 +329,7 @@ def user_login(email, password, influencer_code=None):
         print("Setting timezone to UTC...")
         cursor.execute("SET TIME ZONE 'UTC';")
 
-        _promote_all_users_to_admin_for_dev(conn)
+        _apply_admin_role_policy(conn)
         conn.commit()
 
         cursor.execute(
@@ -487,6 +519,7 @@ def get_user_details(access_token):
                 email,
                 last_login_at,
                 is_active,
+                role,
                 user_type,
                 influencer_code
             FROM auth.users
@@ -505,8 +538,9 @@ def get_user_details(access_token):
                 "email": user_details[3],
                 "last_login_at": user_details[4],
                 "is_active": user_details[5],
-                "user_type": user_details[6],
-                "influencer_code": user_details[7],
+                "role": user_details[6],
+                "user_type": user_details[7],
+                "influencer_code": user_details[8],
             }
             return {"success": True, "user": user_dict}
 
@@ -529,6 +563,7 @@ def get_user_details(access_token):
                 "email": email_claim,
                 "last_login_at": None,
                 "is_active": True,
+                "role": "user",
                 "user_type": "normal",
                 "influencer_code": None,
             }
@@ -562,6 +597,7 @@ def get_user_by_email(email: str) -> Optional[Dict[str, Any]]:
                 email,
                 last_login_at,
                 is_active,
+                role,
                 user_type,
                 influencer_code
             FROM auth.users
@@ -581,8 +617,9 @@ def get_user_by_email(email: str) -> Optional[Dict[str, Any]]:
             "email": user_details[3],
             "last_login_at": user_details[4],
             "is_active": user_details[5],
-            "user_type": user_details[6],
-            "influencer_code": user_details[7],
+            "role": user_details[6],
+            "user_type": user_details[7],
+            "influencer_code": user_details[8],
         }
     finally:
         if cursor:

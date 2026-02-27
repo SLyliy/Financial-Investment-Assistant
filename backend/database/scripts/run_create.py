@@ -15,6 +15,37 @@ from urllib.parse import urlparse
 from pathlib import Path
 from training_data_news import data_insert
 
+
+def _parse_admin_allowlist() -> list[str]:
+    raw = os.getenv("ADMIN_USERS_ALLOWLIST", "")
+    return [item.strip().lower() for item in raw.split(",") if item.strip()]
+
+
+def apply_admin_allowlist_roles(conn):
+    """
+    Promote allowlisted usernames/emails to admin after schema init/migrations.
+    """
+    allowlist = _parse_admin_allowlist()
+    if not allowlist:
+        print("No ADMIN_USERS_ALLOWLIST configured; skipping admin role bootstrap.")
+        return
+
+    with conn.cursor() as cur:
+        cur.execute(
+            """
+            UPDATE auth.users
+            SET role = 'admin'
+            WHERE role IS DISTINCT FROM 'admin'
+              AND (
+                LOWER(username) = ANY(%s)
+                OR LOWER(email) = ANY(%s)
+              )
+            """,
+            (allowlist, allowlist),
+        )
+    conn.commit()
+    print(f"Applied admin allowlist bootstrap. Updated users: {len(allowlist)} key(s) checked.")
+
 # Connect to the PostgreSQL database using the DATABASE_URL from .env file
 def connect_db():
     load_dotenv()
@@ -468,6 +499,7 @@ if __name__ == "__main__":
         print("conn created")
         run_schema(conn)
         ensure_influencer_support(conn)
+        apply_admin_allowlist_roles(conn)
         run_procedures(conn)
         data_insert(conn)
         
