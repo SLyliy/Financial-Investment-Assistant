@@ -13,6 +13,7 @@ import NewsSection from '../components/NewsSection';
 import SocialSection from '../components/SocialSection';
 import WhalesTransaction from '../components/WhalesTransaction';
 import MarketShakePlaceholder from '../components/MarketShakePlaceholder';
+import GovernmentSummaryWidget from '../components/GovernmentSummaryWidget';
 import CurrencyConverterCard from '../components/CurrencyConverterCard';
 import RiskDisclaimer from '../components/RiskDisclaimer';
 import SocialSentimentOverview from '../components/SocialSentimentOverview';
@@ -408,7 +409,7 @@ const Dashboard = () => {
                     )}
                   </div>
 
-                  {/* Row 2: Four Equal Columns - Summary, News, Social, Whales */}
+                  {/* Row 2: News, Social, Government */}
                   <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
 
                     {/* News */}
@@ -442,8 +443,21 @@ const Dashboard = () => {
                       </div>
                     </div>
 
-                    {/* Whales */}
+                    {/* Government Summary */}
                     <div className="bg-card border border-border rounded-xl overflow-hidden flex flex-col h-[500px]">
+                      <div className="px-4 py-3 border-b border-border bg-muted/30 flex items-center gap-2">
+                        <h3 className="text-sm font-semibold text-foreground">Government</h3>
+                      </div>
+                      <div className="flex-1 overflow-hidden">
+                        <GovernmentSummaryWidget />
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Row 2.5: Whales + Market Shake + Currency Converter */}
+                  <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
+                    {/* Whales */}
+                    <div className="bg-card border border-border rounded-xl overflow-hidden flex flex-col h-[320px]">
                       <div className="px-4 py-3 border-b border-border bg-muted/30">
                         <h3 className="text-sm font-semibold text-foreground">Whales</h3>
                       </div>
@@ -451,10 +465,6 @@ const Dashboard = () => {
                         <WhalesTransaction coinId="btc" />
                       </div>
                     </div>
-                  </div>
-
-                  {/* Row 2.5: Market Shake + Currency Converter */}
-                  <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
                     <MarketShakePlaceholder
                       data={marketShakeSummary}
                       isMock={marketShakeIsMock}

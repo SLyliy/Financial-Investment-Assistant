@@ -26,6 +26,7 @@ import PaymentSuccess from './pages/PaymentSuccess.jsx';
 import PaymentCancel from './pages/PaymentCancel.jsx';
 import AdminPanel from './pages/AdminPanel.jsx';
 import ProfileSection from './pages/ProfileSection';
+import GovernmentPage from './pages/GovernmentPage';
 import LegalAccessGate from "./components/LegalAccessGate";
 
 
@@ -80,6 +81,7 @@ function AppShell() {
           <Route path="/analysis/futures" element={<FuturesAnalyze />} />
           <Route path="/analysis/market-shake" element={<MarketShakePage />} />
           <Route path="/market-shake" element={<MarketShakePage />} />
+          <Route path="/government" element={<GovernmentPage />} />
           <Route path="*" element={<Navigate to="/" replace />} />
           <Route path="/calendar" element={
             <ProtectedRoute>

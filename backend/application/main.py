@@ -29,6 +29,7 @@ from application.clients.whale_tracking import BlockCypherClient
 from application.clients.news_sentiment import NewsSentimentClient
 from application.clients.social_sentiment import SocialSentimentClient
 from application.clients.reddit import RedditAPIClient
+from application.clients.government_client import get_government_client
 from database.scripts import data_request
 
 
@@ -1224,3 +1225,174 @@ async def record_purchase(
         raise HTTPException(status_code=400, detail=result.get("message", "Failed to record purchase"))
 
     return result
+
+
+# ========== Government Module API Endpoints ==========
+
+@app.get("/api/government/global", tags=["Government"])
+async def get_government_global_sentiment():
+    """Get global macro sentiment (average of all 22 countries)."""
+    endpoint = "GET /api/government/global"
+    log_request(logger, endpoint, {})
+    try:
+        # Try mock data first
+        mock_file = Path(__file__).parent.parent / "_lib" / "mock_government_data.json"
+        if mock_file.exists():
+            try:
+                gov_client = get_government_client()
+                result = gov_client.get_global_sentiment()
+                if result.get("analyzed_at"):
+                    log_response(logger, endpoint, result, success=True)
+                    return result
+            except Exception:
+                pass
+            # Fallback to mock
+            with open(mock_file, "r") as f:
+                mock_data = json.load(f)
+            result = mock_data.get("global_sentiment", {})
+            result["is_mock"] = True
+            log_response(logger, endpoint, result, success=True)
+            return result
+        
+        gov_client = get_government_client()
+        result = gov_client.get_global_sentiment()
+        log_response(logger, endpoint, result, success=True)
+        return result
+    except Exception as e:
+        log_error(logger, endpoint, e)
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@app.get("/api/government/countries", tags=["Government"])
+async def get_government_countries_sentiment():
+    """Get sentiment overview for all 22 countries."""
+    endpoint = "GET /api/government/countries"
+    log_request(logger, endpoint, {})
+    try:
+        # Try live data first
+        try:
+            gov_client = get_government_client()
+            result = gov_client.get_all_countries_sentiment()
+            if result.get("countries") and len(result["countries"]) > 0:
+                log_response(logger, endpoint, result, success=True)
+                return result
+        except Exception:
+            pass
+
+        # Fallback to mock data
+        mock_file = Path(__file__).parent.parent / "_lib" / "mock_government_data.json"
+        if mock_file.exists():
+            with open(mock_file, "r") as f:
+                mock_data = json.load(f)
+            result = mock_data.get("countries", {})
+            result["is_mock"] = True
+            log_response(logger, endpoint, result, success=True)
+            return result
+        
+        return {"success": True, "countries": [], "count": 0}
+    except Exception as e:
+        log_error(logger, endpoint, e)
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@app.get("/api/government/country/{country_code}", tags=["Government"])
+async def get_government_country_detail(country_code: str):
+    """Get detailed metric-level sentiment for a specific country."""
+    endpoint = f"GET /api/government/country/{country_code}"
+    log_request(logger, endpoint, {"country_code": country_code})
+    try:
+        # Try live data first
+        try:
+            gov_client = get_government_client()
+            result = gov_client.get_country_detail(country_code)
+            if result.get("success") and result.get("metrics"):
+                log_response(logger, endpoint, result, success=True)
+                return result
+        except Exception:
+            pass
+
+        # Fallback to mock data
+        mock_file = Path(__file__).parent.parent / "_lib" / "mock_government_data.json"
+        if mock_file.exists():
+            with open(mock_file, "r") as f:
+                mock_data = json.load(f)
+            country_details = mock_data.get("country_details", {})
+            detail = country_details.get(country_code.upper())
+            if detail:
+                detail["is_mock"] = True
+                log_response(logger, endpoint, detail, success=True)
+                return detail
+            # If specific country not in mock, generate generic mock
+            return _generate_generic_country_mock(country_code.upper())
+        
+        return {"success": False, "error": "Country data not available"}
+    except Exception as e:
+        log_error(logger, endpoint, e)
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+def _generate_generic_country_mock(country_code: str):
+    """Generate generic mock data for countries not in detailed mock file."""
+    import random
+    random.seed(hash(country_code))
+
+    metrics = []
+    metric_names = ["inflation", "interest_rate", "employment", "gdp", "pmi", "bond_yield_10y"]
+    metric_display = {
+        "inflation": {"unit": "%", "range": (0.5, 8.0)},
+        "interest_rate": {"unit": "%", "range": (0.5, 10.0)},
+        "employment": {"unit": "%", "range": (3.0, 12.0)},
+        "gdp": {"unit": "%", "range": (-1.0, 6.0)},
+        "pmi": {"unit": "index", "range": (45.0, 58.0)},
+        "bond_yield_10y": {"unit": "%", "range": (0.5, 7.0)},
+    }
+
+    for name in metric_names:
+        info = metric_display[name]
+        value = round(random.uniform(*info["range"]), 2)
+        prev_value = round(value + random.uniform(-1, 1), 2)
+
+        # Simple classification
+        if name == "gdp":
+            label = "positive" if value > 2 else ("negative" if value < 0 else "neutral")
+        elif name == "pmi":
+            label = "positive" if value > 50 else ("negative" if value < 45 else "neutral")
+        elif name == "employment":
+            label = "positive" if value < 5 else ("negative" if value > 8 else "neutral")
+        elif name == "inflation":
+            label = "positive" if 0.5 < value < 3 else ("negative" if value > 5 else "neutral")
+        else:
+            label = "positive" if 1 < value < 5 else ("negative" if value > 8 else "neutral")
+
+        score = {"positive": 0.5, "neutral": 0.0, "negative": -0.5}[label]
+
+        metrics.append({
+            "metric_name": name,
+            "sentiment_label": label,
+            "sentiment_score": score,
+            "analysis_note": f"{name.replace('_', ' ').title()} at {value}{info['unit']}",
+            "metric_value": value,
+            "previous_value": prev_value,
+            "unit": info["unit"],
+            "source": "mock_generated",
+            "data_date": "2026-02-22"
+        })
+
+    scores = [m["sentiment_score"] for m in metrics]
+    avg_score = sum(scores) / len(scores) if scores else 0
+    overall_label = "positive" if avg_score > 0.1 else ("negative" if avg_score < -0.1 else "neutral")
+
+    return {
+        "success": True,
+        "is_mock": True,
+        "country": {"code": country_code, "name": country_code, "region": "unknown"},
+        "overall": {
+            "score": round(avg_score, 4),
+            "label": overall_label,
+            "positive_count": sum(1 for m in metrics if m["sentiment_label"] == "positive"),
+            "neutral_count": sum(1 for m in metrics if m["sentiment_label"] == "neutral"),
+            "negative_count": sum(1 for m in metrics if m["sentiment_label"] == "negative"),
+            "analyzed_at": "2026-02-22T10:00:00"
+        },
+        "metrics": metrics
+    }

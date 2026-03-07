@@ -247,6 +247,12 @@ const Navbar = () => {
                   </Button>
                 </motion.div>
 
+                <motion.div whileHover={{ scale: 1.05 }} whileTap={{ scale: 0.95 }}>
+                  <Button variant="secondary" onClick={() => navigate('/government')}>
+                    Government
+                  </Button>
+                </motion.div>
+
                 <DropdownMenu>
                   <DropdownMenuTrigger asChild>
                     <motion.div whileHover={{ scale: 1.05 }} whileTap={{ scale: 0.95 }}>
@@ -420,6 +426,9 @@ const Navbar = () => {
                       <Button variant="secondary" onClick={() => { navigate('/analysis/market-shake'); setIsOpen(false); }} className="w-full">
                         Market Shake
                       </Button>
+                      <Button variant="secondary" onClick={() => { navigate('/government'); setIsOpen(false); }} className="w-full">
+                        Government
+                      </Button>
                       <Button variant="secondary" onClick={() => { navigate('/preferences'); setIsOpen(false); }} className="w-full justify-start">
                         <FaCog />
                         Preferences
@@ -473,6 +482,9 @@ const Navbar = () => {
                       </Button>
                       <Button variant="secondary" onClick={() => { navigate('/analysis/market-shake'); setIsOpen(false); }} className="w-full">
                         Market Shake
+                      </Button>
+                      <Button variant="secondary" onClick={() => { navigate('/government'); setIsOpen(false); }} className="w-full">
+                        Government
                       </Button>
                       <Button onClick={() => { navigate('/signup'); setIsOpen(false); }} className="w-full">
                         Sign Up
