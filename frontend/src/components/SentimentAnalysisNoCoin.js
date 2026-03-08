@@ -18,6 +18,7 @@ export default function SentimentAnalysisNoCoin({ assetGroups = [] }) {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);
   const [selectedCategory, setSelectedCategory] = useState(null);
+  const [dataMode, setDataMode] = useState('ticker');
 
   // Initialize selected category when assetGroups change
   useEffect(() => {
@@ -39,6 +40,10 @@ export default function SentimentAnalysisNoCoin({ assetGroups = [] }) {
     return currentGroup.tickers;
   }, [currentGroup]);
 
+  const cacheKey = useMemo(() => {
+    return `sentiment-trend:v2:${selectedCategory || 'unknown'}:${targetSymbols.join(',')}`;
+  }, [selectedCategory, targetSymbols]);
+
   useEffect(() => {
     if (targetSymbols.length === 0) {
       setLoading(false);
@@ -50,7 +55,35 @@ export default function SentimentAnalysisNoCoin({ assetGroups = [] }) {
     const fetchSentimentData = async () => {
       setLoading(true);
       setError(null);
-      console.log("fetching sentiment data")
+
+      const readCachedPayload = () => {
+        try {
+          const raw = window.localStorage.getItem(cacheKey);
+          if (!raw) return null;
+          const parsed = JSON.parse(raw);
+          if (!Array.isArray(parsed?.items)) return null;
+          return parsed;
+        } catch {
+          return null;
+        }
+      };
+
+      const persistPayload = (items, mode, provider = null) => {
+        if (provider === 'Local DB Fallback') {
+          return;
+        }
+        try {
+          window.localStorage.setItem(cacheKey, JSON.stringify({
+            cachedAt: new Date().toISOString(),
+            mode,
+            items,
+            provider,
+          }));
+        } catch {
+          // Ignore storage failures and continue with live data only.
+        }
+      };
+
       try {
         const marketParam = isCrypto ? '&market=crypto' : isForex ? '&market=forex' : '';
         const response = await apiService.makeRequest(
@@ -67,10 +100,51 @@ export default function SentimentAnalysisNoCoin({ assetGroups = [] }) {
           market: marketParam,
         });
 
-        setNewsData(response.success && Array.isArray(response.items) ? response.items : []);
+        if (response?.success && Array.isArray(response.items) && response.items.length > 0) {
+          setNewsData(response.items);
+          setDataMode('ticker');
+          persistPayload(response.items, 'ticker', response.provider);
+          return;
+        }
+
+        const generalResponse = await apiService.makeRequest(
+          '/news/sentiment?limit=1000&sort=LATEST',
+          { method: 'GET' },
+          '/api'
+        );
+
+        if (generalResponse?.success && Array.isArray(generalResponse.items) && generalResponse.items.length > 0) {
+          setNewsData(generalResponse.items);
+          setDataMode('market');
+          persistPayload(generalResponse.items, 'market', generalResponse.provider);
+          return;
+        }
+
+        const cachedPayload = readCachedPayload();
+        if (cachedPayload) {
+          setNewsData(cachedPayload.items);
+          setDataMode(cachedPayload.mode || 'market');
+          return;
+        }
+
+        setNewsData([]);
       } catch (err) {
         console.error('Error fetching sentiment data:', err);
-        setError('Failed to load sentiment data');
+        const cachedPayload = (() => {
+          try {
+            const raw = window.localStorage.getItem(cacheKey);
+            return raw ? JSON.parse(raw) : null;
+          } catch {
+            return null;
+          }
+        })();
+
+        if (Array.isArray(cachedPayload?.items) && cachedPayload.items.length > 0) {
+          setNewsData(cachedPayload.items);
+          setDataMode(cachedPayload.mode || 'market');
+        } else {
+          setError('Failed to load sentiment data');
+        }
       } finally {
         setLoading(false);
       }
@@ -78,11 +152,41 @@ export default function SentimentAnalysisNoCoin({ assetGroups = [] }) {
 
     fetchSentimentData();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [targetSymbols.join(','), isForex, isCrypto]);
+  }, [cacheKey, targetSymbols.join(','), isForex, isCrypto]);
+
+  const activeSymbols = useMemo(() => {
+    return dataMode === 'market' ? ['Market'] : targetSymbols;
+  }, [dataMode, targetSymbols]);
 
   // Calculate daily sentiment scores for each symbol
   const chartData = useMemo(() => {
     if (newsData.length === 0) return [];
+
+    if (dataMode === 'market') {
+      const aggregated = {};
+
+      newsData.forEach(item => {
+        const dateStr = item.time_published;
+        if (!dateStr || !/^\d{8}T\d{6}$/.test(dateStr)) return;
+
+        const date = `${dateStr.slice(0, 4)}-${dateStr.slice(4, 6)}-${dateStr.slice(6, 8)}`;
+        const score = parseFloat(item.overall_sentiment_score || 0);
+        if (Number.isNaN(score)) return;
+
+        if (!aggregated[date]) {
+          aggregated[date] = { date, scores: [] };
+        }
+        aggregated[date].scores.push(score);
+      });
+
+      return Object.values(aggregated)
+        .map(({ date, scores }) => ({
+          date,
+          Market: scores.reduce((sum, s) => sum + s, 0) / scores.length,
+          Market_count: scores.length,
+        }))
+        .sort((a, b) => new Date(a.date) - new Date(b.date));
+    }
 
     const dailyData = {};
 
@@ -134,15 +238,31 @@ export default function SentimentAnalysisNoCoin({ assetGroups = [] }) {
     });
 
     return Object.values(aggregated).sort((a, b) => new Date(a.date) - new Date(b.date));
-  }, [newsData, targetSymbols, isCrypto, isForex]);
+  }, [dataMode, newsData, targetSymbols, isCrypto, isForex]);
 
   const tickerScores = useMemo(() => {
     const bySymbol = {};
-    targetSymbols.forEach(sym => {
+    activeSymbols.forEach(sym => {
       bySymbol[sym] = [];
     });
 
     if (newsData.length === 0) return bySymbol;
+
+    if (dataMode === 'market') {
+      newsData.forEach(item => {
+        const score = parseFloat(item.overall_sentiment_score || 0);
+        const timeKey = item.time_published;
+        if (Number.isNaN(score) || !timeKey) return;
+        bySymbol.Market.push({ score, timeKey });
+      });
+
+      bySymbol.Market.sort((a, b) => {
+        if (a.timeKey === b.timeKey) return 0;
+        return a.timeKey < b.timeKey ? 1 : -1;
+      });
+
+      return bySymbol;
+    }
 
     newsData.forEach(item => {
       const tickerSentiments = item.ticker_sentiments || item.ticker_sentiment;
@@ -168,8 +288,8 @@ export default function SentimentAnalysisNoCoin({ assetGroups = [] }) {
       });
     });
 
-    if (targetSymbols.length > 0) {
-      const counts = targetSymbols.reduce((acc, sym) => {
+    if (activeSymbols.length > 0) {
+      const counts = activeSymbols.reduce((acc, sym) => {
         acc[sym] = bySymbol[sym]?.length || 0;
         return acc;
       }, {});
@@ -184,7 +304,7 @@ export default function SentimentAnalysisNoCoin({ assetGroups = [] }) {
     });
 
     return bySymbol;
-  }, [newsData, targetSymbols, isCrypto, isForex]);
+  }, [activeSymbols, dataMode, newsData, targetSymbols, isCrypto, isForex]);
 
   const WINDOW_CANDIDATES = [10, 20, 50];
   const RECENT_BUCKET = 5;
@@ -256,7 +376,7 @@ export default function SentimentAnalysisNoCoin({ assetGroups = [] }) {
   const statistics = useMemo(() => {
     const stats = {};
 
-    targetSymbols.forEach(sym => {
+    activeSymbols.forEach(sym => {
       const scores = chartData
         .map(d => d[sym])
         .filter(s => s !== undefined);
@@ -295,7 +415,7 @@ export default function SentimentAnalysisNoCoin({ assetGroups = [] }) {
     });
 
     return stats;
-  }, [chartData, targetSymbols, tickerScores]);
+  }, [activeSymbols, chartData, tickerScores]);
 
   const COLORS = ['#667eea', '#f56565', '#48bb78', '#ed8936', '#4299e1', '#9f7aea', '#ed64a6', '#38b2ac'];
 
@@ -391,7 +511,7 @@ export default function SentimentAnalysisNoCoin({ assetGroups = [] }) {
     <div>
       <div className="flex items-center justify-between mb-6">
         <h3 className="text-xl font-bold text-foreground">
-          {title} - {targetSymbols.join(', ')}
+          {title} - {dataMode === 'market' ? activeSymbols.join(', ') : targetSymbols.join(', ')}
         </h3>
 
         {assetGroups.length > 1 && (
@@ -411,7 +531,7 @@ export default function SentimentAnalysisNoCoin({ assetGroups = [] }) {
 
       {/* Statistics Cards */}
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4 mb-4">
-        {targetSymbols.map((sym) => {
+        {activeSymbols.map((sym) => {
           const stat = statistics[sym];
           const config = getSentimentConfig(parseFloat(stat.latest));
           const overallLabel = stat.overallWindow
@@ -487,7 +607,7 @@ export default function SentimentAnalysisNoCoin({ assetGroups = [] }) {
               strokeDasharray="2 2"
             />
 
-            {targetSymbols.map((sym, index) => (
+            {activeSymbols.map((sym, index) => (
               <Line
                 key={sym}
                 type="monotone"
@@ -510,6 +630,11 @@ export default function SentimentAnalysisNoCoin({ assetGroups = [] }) {
           -0.15 &lt; x &lt; 0.15: <span className="text-yellow-500 font-medium">Neutral</span> |
           x ≤ -0.15: <span className="text-red-500 font-medium">Negative</span>
         </p>
+        {dataMode === 'market' && (
+          <p className="mt-2">
+            Using market-wide sentiment fallback because ticker-specific sentiment feed is currently unavailable.
+          </p>
+        )}
       </div>
     </div>
   );

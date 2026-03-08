@@ -27,7 +27,7 @@ from application.clients.chat_logic import generate_chat_reply_new, handle_landi
 from application.clients.deepseek_client import DeepSeekClient
 from application.clients.whale_tracking import BlockCypherClient
 from application.clients.news_sentiment import NewsSentimentClient
-from application.clients.social_sentiment import SocialSentimentClient
+from application.clients.social_sentiment import SocialSentimentClient, _score_text
 from application.clients.reddit import RedditAPIClient
 from application.clients.government_client import get_government_client
 from database.scripts import data_request
@@ -48,8 +48,40 @@ tags_metadata = [
 app = FastAPI(title="Safeguard AI Investment Assistant API", version="1.0", openapi_tags=tags_metadata)
 
 @app.on_event("startup")
-def on_startup():
+async def on_startup():
     ensure_disclaimer_table_exists()
+    # 服务启动后，在后台预热 social sentiment 缓存，避免第一次请求超时
+    asyncio.create_task(_warmup_social_sentiment_cache())
+
+async def _warmup_social_sentiment_cache():
+    """服务启动时在后台预先计算一次 social sentiment，结果存入缓存。
+    这样用户第一次请求时直接命中缓存，不会超时。"""
+    try:
+        await asyncio.sleep(5)  # 等待数据库连接就绪
+        logger.info("🔥 [Warmup] Starting social sentiment cache warmup...")
+        now = datetime.now(timezone.utc)
+        start_dt = now - timedelta(hours=24)
+        end_dt = now
+        effective_limit = 100
+        posts_df = await asyncio.to_thread(
+            data_request.get_social_posts,
+            start_time=start_dt,
+            end_time=end_dt,
+            limit=effective_limit
+        )
+        if posts_df is not None and not posts_df.empty:
+            posts = posts_df.to_dict(orient="records")
+            cache_key = (start_dt.isoformat(), end_dt.isoformat(), effective_limit, len(posts))
+            await asyncio.to_thread(
+                social_sentiment_client.summarize_posts,
+                posts,
+                cache_key
+            )
+            logger.info(f"✅ [Warmup] Social sentiment cache warmed up with {len(posts)} posts.")
+        else:
+            logger.warning("⚠️ [Warmup] No social posts found for warmup window.")
+    except Exception as e:
+        logger.warning(f"⚠️ [Warmup] Social sentiment warmup failed (non-critical): {e}")
     
 origins_env = os.getenv("FRONTEND_ORIGINS", "")
 origins = [origin.strip() for origin in origins_env.split(",") if origin.strip()]
@@ -109,6 +141,14 @@ market_shake_service = MarketShakeService()
 
 DATABASE_URL = os.getenv("DATABASE_URL")
 USING_MOCK_DATA = os.getenv('USING_MOCK_DATA', 'FALSE').upper() == 'TRUE'
+
+
+def classify_social_item_sentiment(score: float) -> str:
+    if score > 0.15:
+        return "positive"
+    if score < -0.15:
+        return "negative"
+    return "neutral"
 
 def get_db_conn():
     if not DATABASE_URL:
@@ -782,7 +822,8 @@ async def get_news_sentiment(
                 time_from=time_from,
                 time_to=time_to,
                 sort=sort,
-                limit=limit
+                limit=limit,
+                market=market,
             )
             
             log_response(logger, endpoint, result, success=result.get("success", True))
@@ -931,7 +972,8 @@ async def get_news_sentiment_summary(
             time_from=time_from,
             time_to=time_to,
             sort=sort,
-            limit=effective_limit
+            limit=effective_limit,
+            market=market,
         )
 
         if result.get("success"):
@@ -1148,6 +1190,22 @@ async def get_reddit_posts(
             limit=limit,
             timeframe=timeframe
         )
+
+        if result.get("success") and isinstance(result.get("posts"), list):
+            enriched_posts = []
+            for post in result["posts"]:
+                item = dict(post)
+                combined_text = " ".join(
+                    part.strip()
+                    for part in [item.get("title"), item.get("content")]
+                    if isinstance(part, str) and part.strip()
+                )
+                sentiment_score = round(float(_score_text(combined_text)), 4) if combined_text else 0.0
+                item["sentiment_score"] = sentiment_score
+                item["sentiment_label"] = classify_social_item_sentiment(sentiment_score)
+                enriched_posts.append(item)
+            result["posts"] = enriched_posts
+
         log_response(logger, endpoint, result, success=result.get("success", True))
         return result
     except Exception as e:

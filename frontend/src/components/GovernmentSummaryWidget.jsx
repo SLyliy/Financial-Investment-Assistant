@@ -32,6 +32,26 @@ const regionLabel = (r) => {
   return map[r] || r;
 };
 
+const scoreMeta = (label) => {
+  const normalized = String(label || '').toLowerCase();
+  if (normalized === 'positive') {
+    return {
+      label: 'Positive',
+      className: 'bg-green-500/15 text-green-600 dark:text-green-400',
+    };
+  }
+  if (normalized === 'negative') {
+    return {
+      label: 'Negative',
+      className: 'bg-red-500/15 text-red-600 dark:text-red-400',
+    };
+  }
+  return {
+    label: 'Neutral',
+    className: 'bg-orange-400/15 text-orange-600 dark:text-orange-300',
+  };
+};
+
 // Sort order based on GDP / economic scale (descending)
 const COUNTRY_SCALE_ORDER = [
   'US', // United States
@@ -72,6 +92,7 @@ const getCountryScaleRank = (code) => {
 const GovernmentSummaryWidget = () => {
   const navigate = useNavigate();
   const [countries, setCountries] = useState([]);
+  const [globalSentiment, setGlobalSentiment] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
 
@@ -79,10 +100,15 @@ const GovernmentSummaryWidget = () => {
     setLoading(true);
     setError(null);
     try {
-      const res = await apiService.makeRequest('/government/countries', { method: 'GET' }, '/api');
-      const list = res?.countries || [];
+      const [globalRes, countriesRes] = await Promise.all([
+        apiService.makeRequest('/government/global', { method: 'GET' }, '/api'),
+        apiService.makeRequest('/government/countries', { method: 'GET' }, '/api'),
+      ]);
+
+      const list = countriesRes?.countries || [];
       // Sort by economic scale
       list.sort((a, b) => getCountryScaleRank(a.country_code) - getCountryScaleRank(b.country_code));
+      setGlobalSentiment(globalRes || null);
       setCountries(list);
     } catch (err) {
       console.error('Error fetching government summary:', err);
@@ -121,8 +147,34 @@ const GovernmentSummaryWidget = () => {
     );
   }
 
+  const totalScoreMeta = scoreMeta(globalSentiment?.global_label);
+
   return (
     <div className="flex flex-col h-full">
+      {globalSentiment && (
+        <div className="mb-3 px-1">
+          <div className="flex items-center justify-between gap-3 rounded-xl border border-border bg-muted/30 px-4 py-3">
+            <div>
+              <div className="text-[11px] font-semibold uppercase tracking-[0.18em] text-muted-foreground">
+                Total Score
+              </div>
+              <div className="mt-1 text-xl font-bold text-foreground">
+                {globalSentiment.global_score > 0 ? '+' : ''}
+                {Number(globalSentiment.global_score || 0).toFixed(4)}
+              </div>
+            </div>
+            <div className="text-right">
+              <span className={`inline-flex rounded-full px-2.5 py-1 text-xs font-semibold ${totalScoreMeta.className}`}>
+                {totalScoreMeta.label}
+              </span>
+              <div className="mt-1 text-xs text-muted-foreground">
+                {globalSentiment.countries_count || countries.length || 0} countries
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* Country list - scrollable */}
       <div className="flex-1 overflow-y-auto space-y-2 px-1">
         {countries.map((c) => (

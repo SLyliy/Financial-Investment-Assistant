@@ -23,11 +23,13 @@ if str(BACKEND_ROOT) not in sys.path:
     sys.path.insert(0, str(BACKEND_ROOT))
 
 from backend.database.scripts.data_ingestion import (  # noqa: E402
+    clean_social_ingestion,
     log_ingestion_job,
     update_ingestion_job,
     social_ingestion,
 )
 from backend.application.clients.reddit import RedditAPIClient  # noqa: E402
+from data_cleaning_pipeline import social_data_cleaning  # noqa: E402
 
 load_dotenv()
 DATABASE_URL = os.getenv("DATABASE_URL")
@@ -155,9 +157,31 @@ def main():
         resp = social_ingestion(source_id=source_id, job_id=job_id, records=df.to_dict("records"))
         print(f"[reddit_ingest] ingestion resp: {resp}")
 
-        # 5) Completed
-        update_ingestion_job(job_id=job_id, end_time=datetime.now(timezone.utc),
-                             status="completed")
+        clean_df = social_data_cleaning(df.copy())
+        clean_df = clean_df[clean_df["title"].astype(str).str.strip() != ""]
+        clean_df = clean_df[
+            ~clean_df[["title", "author", "content", "comments"]].apply(
+                lambda row: all(str(x).strip().lower() in ("", "nan") for x in row),
+                axis=1,
+            )
+        ]
+        print(f"[reddit_ingest] clean rows: {len(clean_df)}")
+
+        if clean_df.empty:
+            update_ingestion_job(
+                job_id=job_id,
+                end_time=datetime.now(timezone.utc),
+                status="completed",
+                record_count=0,
+            )
+            print("[reddit_ingest] no clean rows, job completed with 0 records.")
+            return
+
+        clean_resp = clean_social_ingestion(source_id=source_id, job_id=job_id, records=clean_df)
+        print(f"[reddit_ingest] clean ingestion resp: {clean_resp}")
+        if not clean_resp.get("success"):
+            raise RuntimeError(f"clean ingestion failed: {clean_resp}")
+
         print("[reddit_ingest] done.")
     except Exception as e:
         update_ingestion_job(job_id=job_id, end_time=datetime.now(timezone.utc),

@@ -3,7 +3,11 @@ import { apiService } from '../services/api';
 import { Newspaper, ExternalLink, Clock, Loader2, Badge } from 'lucide-react';
 
 export default function NewsSection({ coin, preferredCoins = [], isStock = false, isForex = false }) {
+  const preferredKey = preferredCoins.join(',');
+  const marketType = isStock ? 'stock' : isForex ? 'forex' : 'crypto';
+  const cacheKey = `news-section:${marketType}:${coin?.symbol || ''}:${preferredKey}`;
   const [news, setNews] = useState([]);
+  const [summary, setSummary] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
   const [expandedNews, setExpandedNews] = useState({});
@@ -19,16 +23,73 @@ export default function NewsSection({ coin, preferredCoins = [], isStock = false
     let isMounted = true;
     setLoading(true);
 
+    const readCachedNews = () => {
+      try {
+        const raw = window.localStorage.getItem(cacheKey);
+        if (!raw) return null;
+        const parsed = JSON.parse(raw);
+        return Array.isArray(parsed?.items) ? parsed.items : null;
+      } catch {
+        return null;
+      }
+    };
+
+    const persistNews = (items) => {
+      try {
+        window.localStorage.setItem(
+          cacheKey,
+          JSON.stringify({
+            cachedAt: new Date().toISOString(),
+            items,
+          })
+        );
+      } catch {
+        // Ignore storage failures and continue with live data only.
+      }
+    };
+
+    const mapSentimentItems = (items = []) =>
+      items.map(item => ({
+        headline: item.title || '',
+        source: item.source || '',
+        time: item.time_published || '',
+        url: item.url || '',
+        sentiment: item.overall_sentiment_label || 'Neutral',
+        sentimentScore: item.overall_sentiment_score || 0,
+        authors: item.authors || [],
+        summary: item.summary || '',
+        bannerImage: item.banner_image || '',
+        category: item.category || '',
+        tickerSentiments: item.ticker_sentiment || item.ticker_sentiments || [],
+      }));
+
+    const mapCurrentNewsItems = (rows = []) =>
+      rows.map(row => ({
+        headline: row[0] || '',
+        source: '',
+        time: row[2] || '',
+        url: row[3] || '',
+        sentiment: '',
+        sentimentScore: 0,
+        authors: [],
+        summary: row[1] || '',
+        bannerImage: '',
+        category: '',
+        tickerSentiments: row[6]
+          ? [{
+              ticker: row[6],
+              relevance_score: 1,
+              sentiment_score: 0,
+              sentiment_label: 'Neutral',
+            }]
+          : [],
+      }));
+
     // Unified news fetching for all market types (crypto, stock, forex)
     const fetchNews = async () => {
       try {
         let newsData = [];
         console.log('[NewsSection] Fetching news:', { isStock, isForex, coin, preferredCoins });
-
-        // Determine market type
-        let market = 'crypto'; // default
-        if (isStock) market = 'stock';
-        else if (isForex) market = 'forex';
 
         // Prepare tickers based on market type
         let tickers = '';
@@ -48,36 +109,46 @@ export default function NewsSection({ coin, preferredCoins = [], isStock = false
           }
         }
 
-        // Fetch news using unified /news/sentiment endpoint for all market types
-        if (tickers) {
+        const fetchSentimentNews = async (endpoint) => {
           const response = await apiService.makeRequest(
-            `/news/sentiment?tickers=${tickers}&limit=100&sort=LATEST&market=${market}`,
+            endpoint,
             { method: 'GET' },
             '/api'
           );
-          
-          if (response.success && Array.isArray(response.items)) {
-            newsData = response.items.map(item => ({
-              headline: item.title || '',
-              source: item.source || '',
-              time: item.time_published || '',
-              url: item.url || '',
-              sentiment: item.overall_sentiment_label || 'Neutral',
-              sentimentScore: item.overall_sentiment_score || 0,
-              authors: item.authors || [],
-              summary: item.summary || '',
-              bannerImage: item.banner_image || '',
-              category: item.category || '',
-              tickerSentiments: item.ticker_sentiment || item.ticker_sentiments || [],
-            }));
-            console.log(`[NewsSection] ${market} news fetched:`, newsData.length, 'articles');
+          return response?.success && Array.isArray(response.items)
+            ? mapSentimentItems(response.items)
+            : [];
+        };
+
+        const cachedNews = readCachedNews();
+
+        // 1) Preferred ticker-specific feed
+        if (tickers) {
+          newsData = await fetchSentimentNews(
+            `/news/sentiment?tickers=${tickers}&limit=100&sort=LATEST&market=${marketType}`
+          );
+          console.log(`[NewsSection] ${marketType} ticker news fetched:`, newsData.length, 'articles');
+        }
+
+        // 2) Fallback to general sentiment feed if ticker feed is empty
+        if (newsData.length === 0) {
+          newsData = await fetchSentimentNews('/news/sentiment?limit=100&sort=LATEST');
+          console.log('[NewsSection] General sentiment fallback fetched:', newsData.length, 'articles');
+        }
+
+        // 3) Fallback to DB-backed current news if sentiment feed is empty
+        if (newsData.length === 0) {
+          const currentNews = await apiService.makeRequest('/news/current', { method: 'GET' });
+          if (currentNews?.success && Array.isArray(currentNews.message)) {
+            newsData = mapCurrentNewsItems(currentNews.message);
           }
+          console.log('[NewsSection] Current news fallback fetched:', newsData.length, 'articles');
         }
 
         // Remove duplicates based on source
         const seenSources = new Set();
         const uniqueNews = newsData.filter(item => {
-          const key = item.source + item.headline;
+          const key = `${item.url || ''}::${item.source || ''}::${item.headline}`;
           if (!seenSources.has(key)) {
             seenSources.add(key);
             return true;
@@ -86,14 +157,25 @@ export default function NewsSection({ coin, preferredCoins = [], isStock = false
         });
 
         if (isMounted) {
-          setNews(uniqueNews);
+          const finalNews = uniqueNews.length > 0 ? uniqueNews : (cachedNews || []);
+          if (uniqueNews.length > 0) {
+            persistNews(uniqueNews);
+          }
+          setNews(finalNews);
+          setError(null);
           setLoading(false);
-          console.log('[NewsSection] Final unique news set:', uniqueNews.length, 'articles');
+          console.log('[NewsSection] Final news set:', finalNews.length, 'articles');
         }
       } catch (err) {
         console.error('Error fetching news:', err);
         if (isMounted) {
-          setError('Failed to load news.');
+          const cachedNews = readCachedNews();
+          if (cachedNews && cachedNews.length > 0) {
+            setNews(cachedNews);
+            setError(null);
+          } else {
+            setError('Failed to load news.');
+          }
           setLoading(false);
         }
       }
@@ -102,7 +184,42 @@ export default function NewsSection({ coin, preferredCoins = [], isStock = false
     fetchNews();
 
     return () => { isMounted = false; };
-  }, [coin, preferredCoins, isStock, isForex]);
+  }, [cacheKey, coin, preferredCoins, isStock, isForex, marketType]);
+
+  useEffect(() => {
+    let isMounted = true;
+
+    const fetchSummary = async () => {
+      try {
+        const response = await apiService.makeRequest(
+          `/news/sentiment/summary?market=${marketType}&window_hours=24&limit=1000`,
+          { method: 'GET' },
+          '/api'
+        );
+
+        if (!isMounted) return;
+
+        if (response?.success && response.average_sentiment_score !== undefined) {
+          setSummary({
+            averageScore: Number(response.average_sentiment_score),
+            totalItems: response.total_articles || response.count || 0,
+          });
+        } else {
+          setSummary(null);
+        }
+      } catch {
+        if (isMounted) {
+          setSummary(null);
+        }
+      }
+    };
+
+    fetchSummary();
+
+    return () => {
+      isMounted = false;
+    };
+  }, [marketType]);
 
   useEffect(() => {
     const sortByTimeDesc = (arr) => arr.slice().sort((a, b) => new Date(b.time) - new Date(a.time));
@@ -175,6 +292,13 @@ export default function NewsSection({ coin, preferredCoins = [], isStock = false
     const words = text.split(' ');
     if (words.length <= wordCount) return text;
     return words.slice(0, wordCount).join(' ') + '...';
+  };
+
+  const truncateText = (text, maxChars = 180) => {
+    if (!text) return '';
+    const normalizedText = text.replace(/\s+/g, ' ').trim();
+    if (normalizedText.length <= maxChars) return normalizedText;
+    return `${normalizedText.slice(0, maxChars).trimEnd()}...`;
   };
 
   const isRelatedToCoin = (item, coinObj) => {
@@ -250,15 +374,21 @@ export default function NewsSection({ coin, preferredCoins = [], isStock = false
   // Demo users only section: 
   if (userMode === "demo") {
     if (relatedNews.length > 6) {
-      relatedNews = relatedNews.slice(1, 7);
+      relatedNews = relatedNews.slice(0, 6);
 
     }
     if (generalNews.length > 6) {
-      generalNews = generalNews.slice(1, 7);
+      generalNews = generalNews.slice(0, 6);
     }
   }
   const hasMoreRelated = userMode === "demo" && relatedNews.length >= 6;
   const hasMoreGeneral = userMode === "demo" && generalNews.length >= 6;
+
+  useEffect(() => {
+    if (mode === 'related' && relatedNews.length === 0 && generalNews.length > 0) {
+      setMode('general');
+    }
+  }, [mode, relatedNews.length, generalNews.length]);
 
   //
   const relatedTotalPages = Math.max(1, Math.ceil(relatedNews.length / PAGE_SIZE));
@@ -274,6 +404,11 @@ export default function NewsSection({ coin, preferredCoins = [], isStock = false
   const renderNewsItem = (n, i, isRelevant = false, keyPrefix = '', locked = false) => {
     const isLongSource = n.source && n.source.split(' ').length > 6;
     const key = `${keyPrefix}${i}`;
+    const headline = (n.headline || '').replace(/\s+/g, ' ').trim();
+    const summaryText = (n.summary || '').replace(/\s+/g, ' ').trim();
+    const previewHeadline = truncateText(headline, 100);
+    const previewSummary = truncateText(summaryText, 180);
+    const hasExpandableContent = isLongSource || headline.length > 100 || summaryText.length > 180;
 
     // Map all sentiment labels to positive/negative/neutral and set color
     const mapSentiment = (sentiment) => {
@@ -341,22 +476,34 @@ export default function NewsSection({ coin, preferredCoins = [], isStock = false
               </div>
             )}
 
-            <div className="inline-flex gap-x-2 text-sm font-medium text-foreground leading-relaxed items-center">
-              <Newspaper className="h-4 w-4 text-primary flex-shrink-0" />
+            <div className="inline-flex gap-x-2 text-sm font-medium text-foreground leading-relaxed items-start">
+              <Newspaper className="h-4 w-4 text-primary flex-shrink-0 mt-0.5" />
               {/* Disable link if locked */}
               {!locked && n.url ? (
-                <a href={n.url} target="_blank" rel="noopener noreferrer" className="text-primary hover:underline inline-flex items-center gap-1">
-                  {n.headline}
+                <a href={n.url} target="_blank" rel="noopener noreferrer" className="text-primary hover:underline inline-flex items-start gap-1 break-words">
+                  {expandedNews[key] ? headline : previewHeadline}
                 </a>
               ) : (
-                <span className="text-primary">{n.headline}</span>
+                <span className="text-primary break-words">
+                  {expandedNews[key] ? headline : previewHeadline}
+                </span>
               )}
             </div>
 
-            {n.summary && (
-              <div className="text-xs text-muted-foreground leading-relaxed">
-                {n.summary}
+            {summaryText && (
+              <div className="text-xs text-muted-foreground leading-relaxed mt-1 break-words">
+                {expandedNews[key] ? summaryText : previewSummary}
               </div>
+            )}
+
+            {hasExpandableContent && (
+              <button
+                type="button"
+                onClick={() => toggleExpand(key)}
+                className="text-xs text-primary/70 hover:text-primary mt-1 focus:outline-none"
+              >
+                {expandedNews[key] ? 'Show less ▲' : 'Show more ▼'}
+              </button>
             )}
           </div>
 
@@ -426,6 +573,27 @@ export default function NewsSection({ coin, preferredCoins = [], isStock = false
     );
   };
 
+  const getScoreMeta = (score) => {
+    if (score > 0.15) {
+      return {
+        label: 'Positive',
+        className: 'bg-green-500/15 text-green-600 dark:text-green-400',
+      };
+    }
+    if (score < -0.15) {
+      return {
+        label: 'Negative',
+        className: 'bg-red-500/15 text-red-600 dark:text-red-400',
+      };
+    }
+    return {
+      label: 'Neutral',
+      className: 'bg-orange-400/15 text-orange-600 dark:text-orange-300',
+    };
+  };
+
+  const scoreMeta = summary ? getScoreMeta(summary.averageScore) : null;
+
   const ModeToggle = () => {
     const isRelated = mode === 'related';
     return (
@@ -472,17 +640,38 @@ export default function NewsSection({ coin, preferredCoins = [], isStock = false
           <ModeToggle />
         </div>
 
+        {summary && scoreMeta && (
+          <div className="mt-4 flex items-center justify-between gap-3 rounded-xl border border-border bg-muted/30 px-4 py-3">
+            <div>
+              <div className="text-[11px] font-semibold uppercase tracking-[0.18em] text-muted-foreground">
+                Total Score
+              </div>
+              <div className="mt-1 text-xl font-bold text-foreground">
+                {summary.averageScore.toFixed(4)}
+              </div>
+            </div>
+            <div className="text-right">
+              <span className={`inline-flex rounded-full px-2.5 py-1 text-xs font-semibold ${scoreMeta.className}`}>
+                {scoreMeta.label}
+              </span>
+              <div className="mt-1 text-xs text-muted-foreground">
+                {summary.totalItems} articles
+              </div>
+            </div>
+          </div>
+        )}
+
         {loading ? (
-          <div className="flex items-center gap-2 text-muted-foreground">
+          <div className="mt-4 flex items-center gap-2 text-muted-foreground">
             <Loader2 className="h-4 w-4 animate-spin" />
             <span>Loading news...</span>
           </div>
         ) : error ? (
-          <div className="text-red-500">{error}</div>
+          <div className="mt-4 text-red-500">{error}</div>
         ) : news.length === 0 ? (
-          <div className="text-muted-foreground">No news found.</div>
+          <div className="mt-4 text-muted-foreground">No news found.</div>
         ) : (
-          <div className="space-y-4">
+          <div className="mt-4 space-y-4">
             {mode === 'related' ? (
               <div>
                 {relatedNews.length === 0 ? (

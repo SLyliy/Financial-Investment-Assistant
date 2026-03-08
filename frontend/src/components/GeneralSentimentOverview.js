@@ -10,43 +10,121 @@ import { apiService } from '../services/api';
  * 使用 /api/news/sentiment/summary 端点
  */
 export default function GeneralSentimentOverview({ market = 'crypto', windowHours = 24 }) {
+  const cacheKey = `general-news-sentiment:${market}:${windowHours}`;
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
   const [summary, setSummary] = useState(null);
+  const [lastUpdated, setLastUpdated] = useState(null);
 
   useEffect(() => {
+    let isMounted = true;
+
+    const readCachedSummary = () => {
+      try {
+        const raw = window.localStorage.getItem(cacheKey);
+        if (!raw) return null;
+        const parsed = JSON.parse(raw);
+        if (!parsed?.summary) return null;
+        return parsed;
+      } catch {
+        return null;
+      }
+    };
+
+    const persistSummary = (nextSummary) => {
+      try {
+        window.localStorage.setItem(
+          cacheKey,
+          JSON.stringify({
+            cachedAt: new Date().toISOString(),
+            summary: nextSummary,
+          })
+        );
+      } catch {
+        // Ignore storage failures and continue with live data only.
+      }
+    };
+
+    const applySummary = (nextSummary, cachedAt = null) => {
+      if (!isMounted) return;
+      setSummary(nextSummary);
+      setLastUpdated(cachedAt);
+      setError(null);
+    };
+
+    const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+    const isUsableSummary = (response) =>
+      Boolean(
+        response &&
+        (response.success || response.total_articles !== undefined || response.scored_articles !== undefined) &&
+        response.average_sentiment_score !== undefined &&
+        response.dominant_sentiment
+      );
+
     const fetchGeneralSentiment = async () => {
       setLoading(true);
       setError(null);
       
       try {
         console.log('[GeneralSentimentOverview] Fetching sentiment for market:', market);
-        
-        const response = await apiService.makeRequest(
-          `/news/sentiment/summary?market=${market}&window_hours=${windowHours}&limit=1000`,
-          { method: 'GET' },
-          '/api'
-        );
+        const cached = readCachedSummary();
+        let lastFailure = null;
 
-        console.log('[GeneralSentimentOverview] API Response:', response);
+        for (let attempt = 1; attempt <= 3; attempt += 1) {
+          try {
+            const response = await apiService.makeRequest(
+              `/news/sentiment/summary?market=${market}&window_hours=${windowHours}&limit=1000`,
+              { method: 'GET' },
+              '/api'
+            );
 
-        if (response && response.success) {
-          setSummary(response);
-          console.log('[GeneralSentimentOverview] Summary set successfully');
-        } else {
-          console.error('[GeneralSentimentOverview] API returned failure:', response);
-          setError(`No sentiment data available (${market})`);
+            console.log('[GeneralSentimentOverview] API Response:', response);
+
+            if (isUsableSummary(response)) {
+              persistSummary(response);
+              applySummary(response);
+              console.log('[GeneralSentimentOverview] Summary set successfully');
+              return;
+            }
+
+            lastFailure = new Error(`No sentiment data available (${market})`);
+            console.error('[GeneralSentimentOverview] API returned failure:', response);
+          } catch (attemptError) {
+            lastFailure = attemptError;
+            console.error('[GeneralSentimentOverview] Error fetching sentiment:', attemptError);
+          }
+
+          if (attempt < 3) {
+            await sleep(800 * attempt);
+          }
         }
-      } catch (err) {
-        console.error('[GeneralSentimentOverview] Error fetching sentiment:', err);
-        setError(`Unable to load sentiment data: ${err.message}`);
+
+        if (cached) {
+          applySummary(cached.summary, cached.cachedAt);
+          console.warn('[GeneralSentimentOverview] Falling back to cached summary');
+          return;
+        }
+
+        if (isMounted) {
+          const message = lastFailure?.message?.startsWith('No sentiment data available')
+            ? lastFailure.message
+            : `Unable to load sentiment data: ${lastFailure?.message || 'Unknown error'}`;
+          setError(message);
+        }
       } finally {
-        setLoading(false);
+        if (isMounted) {
+          setLoading(false);
+        }
       }
     };
 
     fetchGeneralSentiment();
-  }, [market, windowHours]);
+
+    return () => {
+      isMounted = false;
+    };
+  }, [cacheKey, market, windowHours]);
 
   if (loading) {
     return (
@@ -224,6 +302,11 @@ export default function GeneralSentimentOverview({ market = 'crypto', windowHour
           Market: {market.toUpperCase()} • Window: {windowHours} hours • 
           Provider: {summary.provider || 'AlphaVantage'}
         </p>
+        {lastUpdated && (
+          <p className="mt-1 text-[10px] opacity-70">
+            Showing last successful result from {new Date(lastUpdated).toLocaleString()}.
+          </p>
+        )}
       </div>
     </motion.div>
   );

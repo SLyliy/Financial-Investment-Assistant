@@ -21,7 +21,7 @@ export default function SocialSentimentOverview({ windowHours = 24 }) {
 
       try {
         const controller = new AbortController();
-        const timeout = setTimeout(() => controller.abort(), 12000);
+        const timeout = setTimeout(() => controller.abort(), 60000);
 
         const response = await apiService.makeRequest(
           `/social/sentiment/summary?window_hours=${windowHours}&limit=100`,

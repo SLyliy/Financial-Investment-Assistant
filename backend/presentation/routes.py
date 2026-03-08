@@ -718,12 +718,16 @@ def get_current_prices(
 
 
 @router.get("/news/current", tags=["Current Data"])
-def get_current_news():
+def get_current_news(
+    last_day: bool = Query(True, description="Return up to the last 24 hours of news instead of the last hour"),
+):
     try:
-        result = data_request.get_curr_news()
+        result = data_request.get_curr_news(last_day=last_day)
         if result["success"]:
             return result
         raise HTTPException(status_code=404, detail=result["message"])
+    except HTTPException:
+        raise
     except Exception as e:
         print(f"Error in /news/current endpoint: {e}")
         raise HTTPException(status_code=500, detail=str(e))

@@ -4,6 +4,7 @@ import { MessageSquare, ExternalLink, ChevronDown, ChevronUp } from 'lucide-reac
 
 export default function SocialSection({ coin, preferredCoins = [], selectedAsset = null }) {
   const [socialPosts, setSocialPosts] = useState([]);
+  const [summary, setSummary] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
   const [expandedPosts, setExpandedPosts] = useState({});
@@ -91,6 +92,8 @@ export default function SocialSection({ coin, preferredCoins = [], selectedAsset
             score: post.score || 0,
             num_comments: post.num_comments || 0,
             upvote_ratio: post.upvote_ratio || 0,
+            sentiment: post.sentiment_label || '',
+            sentimentScore: post.sentiment_score ?? 0,
             comments: [],
           }));
 
@@ -122,6 +125,41 @@ export default function SocialSection({ coin, preferredCoins = [], selectedAsset
     fetchRedditPosts();
     return () => { isMounted = false; };
   }, [coin, preferredCoins, selectedAsset]);
+
+  useEffect(() => {
+    let isMounted = true;
+
+    const fetchSummary = async () => {
+      try {
+        const response = await apiService.makeRequest(
+          '/social/sentiment/summary?window_hours=24&limit=100',
+          { method: 'GET' },
+          '/api'
+        );
+
+        if (!isMounted) return;
+
+        if (response?.success && response.average_sentiment_score !== undefined) {
+          setSummary({
+            averageScore: Number(response.average_sentiment_score),
+            totalItems: response.total_posts || response.count || 0,
+          });
+        } else {
+          setSummary(null);
+        }
+      } catch {
+        if (isMounted) {
+          setSummary(null);
+        }
+      }
+    };
+
+    fetchSummary();
+
+    return () => {
+      isMounted = false;
+    };
+  }, []);
 
   // Reset expand state on asset change (nice UX)
   useEffect(() => {
@@ -241,6 +279,47 @@ export default function SocialSection({ coin, preferredCoins = [], selectedAsset
     </div>
   );
 
+  const getScoreMeta = (score) => {
+    if (score > 0.15) {
+      return {
+        label: 'Positive',
+        className: 'bg-green-500/15 text-green-600 dark:text-green-400',
+      };
+    }
+    if (score < -0.15) {
+      return {
+        label: 'Negative',
+        className: 'bg-red-500/15 text-red-600 dark:text-red-400',
+      };
+    }
+    return {
+      label: 'Neutral',
+      className: 'bg-orange-400/15 text-orange-600 dark:text-orange-300',
+    };
+  };
+
+  const scoreMeta = summary ? getScoreMeta(summary.averageScore) : null;
+
+  const getPostSentimentMeta = (label, score) => {
+    const normalized = String(label || '').toLowerCase();
+    if (normalized === 'positive' || score > 0.15) {
+      return {
+        label: 'Positive',
+        className: 'bg-green-500 text-white',
+      };
+    }
+    if (normalized === 'negative' || score < -0.15) {
+      return {
+        label: 'Negative',
+        className: 'bg-red-500 text-white',
+      };
+    }
+    return {
+      label: 'Neutral',
+      className: 'bg-orange-400 text-white',
+    };
+  };
+
   const ModeToggle = () => {
     const isRelated = mode === 'related';
     return (
@@ -279,6 +358,7 @@ export default function SocialSection({ coin, preferredCoins = [], selectedAsset
     const isRelevant = prefix === 'related' && isRelatedToCoin(post, coin);
     const wordCount = post.content?.split(' ').length || 0;
     const shouldTruncate = wordCount > 20;
+    const postSentiment = getPostSentimentMeta(post.sentiment, post.sentimentScore);
 
     return (
       <div
@@ -317,6 +397,9 @@ export default function SocialSection({ coin, preferredCoins = [], selectedAsset
                   {isRelevant ? 'Relevant' : 'General'}
                 </span>
               )}
+              <span className={`px-2 py-0.5 rounded-md text-xs font-semibold whitespace-nowrap ${postSentiment.className}`}>
+                {postSentiment.label}
+              </span>
             </div>
           </div>
 
@@ -426,13 +509,34 @@ export default function SocialSection({ coin, preferredCoins = [], selectedAsset
         <ModeToggle />
       </div>
 
+      {summary && scoreMeta && (
+        <div className="mt-4 flex items-center justify-between gap-3 rounded-xl border border-border bg-muted/30 px-4 py-3">
+          <div>
+            <div className="text-[11px] font-semibold uppercase tracking-[0.18em] text-muted-foreground">
+              Total Score
+            </div>
+            <div className="mt-1 text-xl font-bold text-foreground">
+              {summary.averageScore.toFixed(4)}
+            </div>
+          </div>
+          <div className="text-right">
+            <span className={`inline-flex rounded-full px-2.5 py-1 text-xs font-semibold ${scoreMeta.className}`}>
+              {scoreMeta.label}
+            </span>
+            <div className="mt-1 text-xs text-muted-foreground">
+              {summary.totalItems} posts
+            </div>
+          </div>
+        </div>
+      )}
+
       {loading ? (
-        <div className="text-center py-8 text-muted-foreground">
+        <div className="mt-4 text-center py-8 text-muted-foreground">
           <div className="inline-block animate-spin rounded-full h-8 w-8 border-b-2 border-primary"></div>
           <p className="mt-2">Loading Reddit posts...</p>
         </div>
       ) : error ? (
-        <div className="text-center py-8 text-destructive">{error}</div>
+        <div className="mt-4 text-center py-8 text-destructive">{error}</div>
       ) : (
         <>
           {/* Header label like your existing section */}

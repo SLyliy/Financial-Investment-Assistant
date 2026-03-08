@@ -1,10 +1,19 @@
 import os
+from datetime import datetime, timedelta, timezone
+from typing import Any, Dict, List, Optional
+from urllib.parse import urlparse
+
 import aiohttp
-from typing import Dict, Any, List, Optional
-from datetime import datetime
+import psycopg2
+from psycopg2.extras import RealDictCursor
+
+from application.clients.social_sentiment import _score_text
 
 
 class NewsSentimentClient:
+    LOCAL_FALLBACK_WINDOW_DAYS = 180
+    LOCAL_FALLBACK_MAX_ITEMS = 300
+
     def __init__(self):
         self.alphavantage_key = os.getenv("ALPHAVANTAGE_API_KEY")
         self.alphavantage_url = "https://www.alphavantage.co/query"
@@ -12,6 +21,263 @@ class NewsSentimentClient:
             # Allow service to start even if key is missing.
             # Endpoints will return a clear error instead of crashing the app.
             self.alphavantage_key = None
+
+    @staticmethod
+    def _parse_request_time(value: Optional[str]) -> Optional[datetime]:
+        if not value:
+            return None
+        for fmt in ("%Y%m%dT%H%M%S", "%Y%m%dT%H%M"):
+            try:
+                return datetime.strptime(value, fmt).replace(tzinfo=timezone.utc)
+            except ValueError:
+                continue
+        try:
+            parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+            return parsed if parsed.tzinfo else parsed.replace(tzinfo=timezone.utc)
+        except ValueError:
+            return None
+
+    @staticmethod
+    def _normalize_tickers(tickers: Optional[str]) -> List[str]:
+        normalized: List[str] = []
+        if not tickers:
+            return normalized
+        for raw in tickers.split(","):
+            ticker = raw.strip().upper()
+            if not ticker:
+                continue
+            for prefix in ("CRYPTO:", "FOREX:"):
+                if ticker.startswith(prefix):
+                    ticker = ticker.replace(prefix, "", 1)
+            if ticker:
+                normalized.append(ticker)
+        return normalized
+
+    @staticmethod
+    def _split_coin_symbols(coins: Optional[str]) -> List[str]:
+        if not coins:
+            return []
+        symbols = []
+        for part in str(coins).split(","):
+            symbol = part.strip().upper()
+            if symbol:
+                symbols.append(symbol)
+        return symbols
+
+    @classmethod
+    def _classify_local_sentiment_label(cls, score: float) -> str:
+        if score >= 0.35:
+            return "Bullish"
+        if score >= 0.15:
+            return "Somewhat Bullish"
+        if score <= -0.35:
+            return "Bearish"
+        if score <= -0.15:
+            return "Somewhat Bearish"
+        return "Neutral"
+
+    @classmethod
+    def _format_local_ticker(cls, symbol: str, market: Optional[str]) -> str:
+        if market == "crypto":
+            return f"CRYPTO:{symbol}"
+        if market == "forex":
+            return f"FOREX:{symbol}"
+        return symbol
+
+    @classmethod
+    def _match_symbols(
+        cls,
+        requested_tickers: List[str],
+        coins: Optional[str],
+        title: Optional[str],
+        summary: Optional[str],
+    ) -> List[str]:
+        available = set(cls._split_coin_symbols(coins))
+        haystack = f"{title or ''} {summary or ''}".upper()
+
+        if requested_tickers:
+            matches = []
+            for ticker in requested_tickers:
+                if ticker in available or ticker in haystack:
+                    matches.append(ticker)
+            return matches
+
+        parsed = list(available)
+        if parsed:
+            return parsed[:8]
+        return []
+
+    def _get_local_news_sentiment(
+        self,
+        tickers: Optional[str] = None,
+        topics: Optional[str] = None,
+        time_from: Optional[str] = None,
+        time_to: Optional[str] = None,
+        sort: str = "LATEST",
+        limit: int = 50,
+        market: Optional[str] = None,
+        fallback_reason: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        database_url = os.getenv("DATABASE_URL")
+        if not database_url:
+            return {
+                "success": False,
+                "error": fallback_reason or "DATABASE_URL not set",
+                "items": [],
+            }
+
+        requested_tickers = self._normalize_tickers(tickers)
+        requested_topics = [topic.strip().upper() for topic in (topics or "").split(",") if topic.strip()]
+        from_dt = self._parse_request_time(time_from)
+        to_dt = self._parse_request_time(time_to)
+        if not from_dt:
+            from_dt = datetime.now(timezone.utc) - timedelta(days=self.LOCAL_FALLBACK_WINDOW_DAYS)
+
+        conditions = ["cn.published_at >= %s"]
+        params: List[Any] = [from_dt]
+
+        if to_dt:
+            conditions.append("cn.published_at <= %s")
+            params.append(to_dt)
+
+        if requested_tickers:
+            ticker_patterns = [f"%{ticker}%" for ticker in requested_tickers]
+            conditions.append(
+                "("
+                "EXISTS ("
+                "  SELECT 1 "
+                "  FROM unnest(string_to_array(COALESCE(cn.coins, ''), ',')) AS coin(symbol) "
+                "  WHERE UPPER(TRIM(symbol)) = ANY(%s)"
+                ") "
+                "OR UPPER(COALESCE(cn.title, '')) LIKE ANY(%s) "
+                "OR UPPER(COALESCE(cn.news_content, '')) LIKE ANY(%s)"
+                ")"
+            )
+            params.extend([requested_tickers, ticker_patterns, ticker_patterns])
+
+        if requested_topics:
+            topic_patterns = [f"%{topic}%" for topic in requested_topics]
+            conditions.append(
+                "("
+                "UPPER(COALESCE(cn.title, '')) LIKE ANY(%s) "
+                "OR UPPER(COALESCE(cn.news_content, '')) LIKE ANY(%s)"
+                ")"
+            )
+            params.extend([topic_patterns, topic_patterns])
+
+        effective_limit = max(1, min(limit, self.LOCAL_FALLBACK_MAX_ITEMS))
+        order_direction = "ASC" if str(sort).upper() == "EARLIEST" else "DESC"
+
+        sql = f"""
+            SELECT
+                cn.title,
+                cn.news_content,
+                cn.published_at,
+                cn.url,
+                cn.coins,
+                COALESCE(ds.name, 'Local News') AS source
+            FROM clean_data.clean_news cn
+            LEFT JOIN metadata.data_sources ds
+                ON cn.source_id = ds.source_id
+            WHERE {" AND ".join(conditions)}
+            ORDER BY cn.published_at {order_direction}
+            LIMIT %s
+        """
+        params.append(effective_limit)
+
+        conn = None
+        cursor = None
+        try:
+            conn = psycopg2.connect(database_url)
+            cursor = conn.cursor(cursor_factory=RealDictCursor)
+            cursor.execute(sql, tuple(params))
+            rows = cursor.fetchall()
+
+            items: List[Dict[str, Any]] = []
+            seen = set()
+            for row in rows:
+                title = row.get("title")
+                summary = row.get("news_content")
+                url = row.get("url")
+                dedupe_key = (title, url)
+                if dedupe_key in seen:
+                    continue
+                seen.add(dedupe_key)
+
+                combined_text = " ".join(part for part in [title, summary] if part).strip()
+                score = round(float(_score_text(combined_text)), 4) if combined_text else 0.0
+                label = self._classify_local_sentiment_label(score)
+
+                matched_symbols = self._match_symbols(
+                    requested_tickers=requested_tickers,
+                    coins=row.get("coins"),
+                    title=title,
+                    summary=summary,
+                )
+                if not matched_symbols and requested_tickers:
+                    matched_symbols = requested_tickers
+
+                published_at = row.get("published_at")
+                if isinstance(published_at, datetime):
+                    published_at = (
+                        published_at.astimezone(timezone.utc)
+                        if published_at.tzinfo
+                        else published_at.replace(tzinfo=timezone.utc)
+                    )
+                    time_published = published_at.strftime("%Y%m%dT%H%M%S")
+                else:
+                    time_published = None
+
+                source_domain = None
+                if url:
+                    parsed = urlparse(url)
+                    source_domain = parsed.netloc or None
+
+                ticker_sentiments = [
+                    {
+                        "ticker": self._format_local_ticker(symbol, market),
+                        "relevance_score": 1.0,
+                        "sentiment_score": score,
+                        "sentiment_label": label,
+                    }
+                    for symbol in matched_symbols
+                ]
+
+                items.append({
+                    "title": title,
+                    "url": url,
+                    "time_published": time_published,
+                    "authors": [],
+                    "summary": summary,
+                    "banner_image": None,
+                    "source": row.get("source"),
+                    "category": market or "local",
+                    "source_domain": source_domain,
+                    "overall_sentiment_score": score,
+                    "overall_sentiment_label": label,
+                    "ticker_sentiments": ticker_sentiments,
+                    "topics": [],
+                })
+
+            return {
+                "success": True,
+                "provider": "Local DB Fallback",
+                "items": items,
+                "count": len(items),
+                "sentiment_score_definition": "Local VADER sentiment score derived from stored news title and content.",
+                "fallback_reason": fallback_reason,
+            }
+        except Exception as e:
+            return {
+                "success": False,
+                "error": fallback_reason or str(e),
+                "items": [],
+            }
+        finally:
+            if cursor:
+                cursor.close()
+            if conn:
+                conn.close()
     
     async def get_news_sentiment(
         self,
@@ -20,15 +286,21 @@ class NewsSentimentClient:
         time_from: Optional[str] = None,
         time_to: Optional[str] = None,
         sort: str = "LATEST",
-        limit: int = 50
+        limit: int = 50,
+        market: Optional[str] = None,
     ) -> Dict[str, Any]:
         try:
             if not self.alphavantage_key:
-                return {
-                    "success": False,
-                    "error": "ALPHAVANTAGE_API_KEY not set",
-                    "items": []
-                }
+                return self._get_local_news_sentiment(
+                    tickers=tickers,
+                    topics=topics,
+                    time_from=time_from,
+                    time_to=time_to,
+                    sort=sort,
+                    limit=limit,
+                    market=market,
+                    fallback_reason="ALPHAVANTAGE_API_KEY not set",
+                )
             params = {
                 "function": "NEWS_SENTIMENT",
                 "apikey": self.alphavantage_key,
@@ -100,7 +372,25 @@ class NewsSentimentClient:
                             "sentiment_score_definition": data.get("sentiment_score_definition")
                         }
                     else:
-                        error_msg = data.get("Note") or data.get("Error Message", "Unknown error")
+                        error_msg = (
+                            data.get("Note")
+                            or data.get("Information")
+                            or data.get("Error Message")
+                            or data.get("message")
+                            or "Unknown error"
+                        )
+                        fallback = self._get_local_news_sentiment(
+                            tickers=tickers,
+                            topics=topics,
+                            time_from=time_from,
+                            time_to=time_to,
+                            sort=sort,
+                            limit=limit,
+                            market=market,
+                            fallback_reason=error_msg,
+                        )
+                        if fallback.get("success"):
+                            return fallback
                         return {
                             "success": False,
                             "error": error_msg,
@@ -108,6 +398,18 @@ class NewsSentimentClient:
                         }
                     
         except Exception as e:
+            fallback = self._get_local_news_sentiment(
+                tickers=tickers,
+                topics=topics,
+                time_from=time_from,
+                time_to=time_to,
+                sort=sort,
+                limit=limit,
+                market=market,
+                fallback_reason=str(e),
+            )
+            if fallback.get("success"):
+                return fallback
             return {
                 "success": False,
                 "error": str(e),
@@ -213,7 +515,8 @@ class NewsSentimentClient:
         time_from: Optional[str] = None,
         time_to: Optional[str] = None,
         sort: str = "LATEST",
-        limit: int = 1000
+        limit: int = 1000,
+        market: Optional[str] = None,
     ) -> Dict[str, Any]:
         try:
             news_data = await self.get_news_sentiment(
@@ -222,7 +525,8 @@ class NewsSentimentClient:
                 time_from=time_from,
                 time_to=time_to,
                 sort=sort,
-                limit=min(limit, 1000)
+                limit=min(limit, 1000),
+                market=market,
             )
 
             if not news_data.get("success"):
